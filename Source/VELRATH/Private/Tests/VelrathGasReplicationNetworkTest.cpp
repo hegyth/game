@@ -198,8 +198,8 @@ NETWORK_TEST_CLASS(FVelrathGasReplicationNetworkTest, "VELRATH.GAS.Network.Repli
                 ASSERT_THAT(IsTrue(Controller->GetPawn() == Character, TEXT("Server PlayerController ownership must resolve to the target pawn.")));
                 ASSERT_THAT(AreEqual(EGameplayEffectReplicationMode::Mixed, AbilitySystemComponent->ReplicationMode, TEXT("Character ASC must use Mixed replication mode.")));
                 ASSERT_THAT(IsTrue(Character->AreDefaultAttributesInitialized(), TEXT("Server must complete the initialization effect after ActorInfo.")));
-                ASSERT_THAT(IsTrue(Character->AreStartupAbilitiesGranted(), TEXT("Server must complete the production startup Ability Set, including an empty set.")));
-                ASSERT_THAT(AreEqual(0, Character->GetStartupAbilityHandleCount(), TEXT("Production startup data must not contain placeholder combat abilities.")));
+                ASSERT_THAT(IsTrue(Character->AreStartupAbilitiesGranted(), TEXT("Server must complete the production startup Ability Set.")));
+                ASSERT_THAT(AreEqual(1, Character->GetStartupAbilityHandleCount(), TEXT("Production startup data must contain exactly one Light Attack.")));
                 ASSERT_THAT(IsNear(InitialHealth, GetHealth(State), UE_SMALL_NUMBER, TEXT("Server Health must initialize to 1000.")));
                 ASSERT_THAT(IsNear(InitialHealth, GetMaxHealth(State), UE_SMALL_NUMBER, TEXT("Server MaxHealth must initialize to 1000.")));
                 ASSERT_THAT(IsNear(InitialStamina, GetStamina(State), UE_SMALL_NUMBER, TEXT("Server Stamina must initialize to 100.")));
@@ -215,7 +215,7 @@ NETWORK_TEST_CLASS(FVelrathGasReplicationNetworkTest, "VELRATH.GAS.Network.Repli
                 AVelrathCharacter* Character = State.TargetCharacter;
                 UVelrathAbilitySet* TestSet = MakeNetworkTestAbilitySet(*Character);
                 ASSERT_THAT(IsNotNull(TestSet, TEXT("Network test must create a valid transient Ability Set.")));
-                ASSERT_THAT(IsTrue(Character->RemoveStartupAbilities(), TEXT("Server must clear the completed empty production grant state.")));
+                ASSERT_THAT(IsTrue(Character->RemoveStartupAbilities(), TEXT("Server must clear the production Light Attack before installing the transient test set.")));
                 Character->SetStartupAbilitySet(TestSet);
                 ASSERT_THAT(IsTrue(Character->GrantStartupAbilities(), TEXT("Server must grant the configured test ability.")));
                 ASSERT_THAT(IsTrue(Character->AreStartupAbilitiesGranted(), TEXT("Server must retain the test grant state.")));
@@ -452,7 +452,7 @@ NETWORK_TEST_CLASS(FVelrathGasReplicationNetworkTest, "VELRATH.GAS.Network.Repli
 
                 UVelrathAbilitySet* TestSet = MakeNetworkTestAbilitySet(*State.TargetCharacter);
                 ASSERT_THAT(IsNotNull(TestSet, TEXT("Replacement network test must create a transient Ability Set.")));
-                ASSERT_THAT(IsTrue(State.TargetCharacter->RemoveStartupAbilities(), TEXT("Replacement must clear its completed empty production grant state.")));
+                ASSERT_THAT(IsTrue(State.TargetCharacter->RemoveStartupAbilities(), TEXT("Replacement must clear its production Light Attack grant state.")));
                 State.TargetCharacter->SetStartupAbilitySet(TestSet);
                 ASSERT_THAT(IsTrue(State.TargetCharacter->GrantStartupAbilities(), TEXT("Replacement Character must receive its own test grant.")));
                 ASSERT_THAT(AreEqual(1, State.TargetCharacter->GetStartupAbilityHandleCount(), TEXT("Replacement Character must retain its own valid handle.")));

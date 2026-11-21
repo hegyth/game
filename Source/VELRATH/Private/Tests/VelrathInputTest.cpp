@@ -6,7 +6,11 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
+#include "Abilities/VELRATHGameplayTags.h"
+#include "Abilities/VelrathLightAttackAbility.h"
+#include "AbilitySystemComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Attributes/VelrathAttributeSet.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
@@ -21,6 +25,7 @@
 #include "InputModifiers.h"
 #include "Player/VelrathCharacter.h"
 #include "Player/VelrathCharacterMovementComponent.h"
+#include "Tests/VelrathTestGameplayAbilities.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -117,9 +122,26 @@ public:
             const UEnhancedInputComponent* InputComponent = Cast<UEnhancedInputComponent>(Character->InputComponent);
             Test->TestNotNull(TEXT("BP_VelrathCharacter uses UEnhancedInputComponent"), InputComponent);
             Test->TestEqual(
-                TEXT("BP_VelrathCharacter installs all five input event bindings"),
+                TEXT("BP_VelrathCharacter installs locomotion plus combat input event bindings"),
                 InputComponent != nullptr ? InputComponent->GetActionEventBindings().Num() : 0,
-                5);
+                23);
+
+            InitialHealth = Character->GetVelrathAttributeSet()->GetHealth();
+            InitialStamina = Character->GetVelrathAttributeSet()->GetStamina();
+            Test->TestTrue(TEXT("OnePlayerPIE input owner is locally controlled"), Character->IsLocallyControlled());
+            Test->TestTrue(TEXT("OnePlayerPIE input owner is authoritative"), Character->HasAuthority());
+            Test->TestEqual(TEXT("Startup Ability Set grants exactly one production ability"),
+                Character->GetStartupAbilityHandleCount(), 1);
+            if (Character->GetStartupAbilityHandleCount() == 1)
+            {
+                LightAbilityHandle = Character->GetStartupAbilityHandles()[0];
+                const FGameplayAbilitySpec* LightSpec =
+                    Character->GetAbilitySystemComponent()->FindAbilitySpecFromHandle(LightAbilityHandle);
+                Test->TestTrue(TEXT("The production input target is Light Attack"),
+                    LightSpec != nullptr &&
+                    LightSpec->Ability != nullptr &&
+                    LightSpec->Ability->GetClass() == UVelrathLightAttackAbility::StaticClass());
+            }
 
             const UAnimInstance* AnimInstance = Character->GetMesh()->GetAnimInstance();
             Test->TestNotNull(TEXT("BP_VelrathCharacter has an active AnimInstance"), AnimInstance);
@@ -154,10 +176,32 @@ public:
                 FInputActionValue(true),
                 {},
                 {});
-
             bObservedSprintSpeed |= FMath::IsNearlyEqual(
                 Character->GetCharacterMovement()->GetMaxSpeed(),
                 Character->GetSprintSpeed());
+
+            // Exercise Sprint before starting the attack because Light Attack intentionally suppresses
+            // Sprint speed while preserving its input intent.
+            if (bObservedSprintSpeed)
+            {
+                const UInputAction* PressedCombatActions[] = {
+                    Character->GetLightAttackAction(),
+                    Character->GetHeavyAttackAction(),
+                    Character->GetBlockAction(),
+                    Character->GetParryAction(),
+                    Character->GetDodgeAction(),
+                    Character->GetEchoAction()};
+                for (const UInputAction* CombatAction : PressedCombatActions)
+                {
+                    InputSubsystem->InjectInputForAction(CombatAction, FInputActionValue(true), {}, {});
+                }
+
+                if (const FGameplayAbilitySpec* LightSpec =
+                        Character->GetAbilitySystemComponent()->FindAbilitySpecFromHandle(LightAbilityHandle))
+                {
+                    bObservedLightAttackActive |= LightSpec->IsActive();
+                }
+            }
 
             if (FPlatformTime::Seconds() - ExerciseStartTimeSeconds < 0.5)
             {
@@ -179,6 +223,17 @@ public:
                 FInputActionValue(false),
                 {},
                 {});
+            const UInputAction* ReleasedCombatActions[] = {
+                Character->GetLightAttackAction(),
+                Character->GetHeavyAttackAction(),
+                Character->GetBlockAction(),
+                Character->GetParryAction(),
+                Character->GetDodgeAction(),
+                Character->GetEchoAction()};
+            for (const UInputAction* CombatAction : ReleasedCombatActions)
+            {
+                InputSubsystem->InjectInputForAction(CombatAction, FInputActionValue(false), {}, {});
+            }
             ReleaseTimeSeconds = FPlatformTime::Seconds();
             bReleasedInput = true;
             return false;
@@ -200,6 +255,33 @@ public:
         Test->TestTrue(
             TEXT("Look input changes local ControlRotation yaw in PIE"),
             !FMath::IsNearlyEqual(InitialControlYaw, PlayerController->GetControlRotation().Yaw));
+        Test->TestEqual(
+            TEXT("Combat input does not change Health directly"),
+            Character->GetVelrathAttributeSet()->GetHealth(),
+            InitialHealth);
+        Test->TestEqual(
+            TEXT("Combat input does not change Stamina directly"),
+            Character->GetVelrathAttributeSet()->GetStamina(),
+            InitialStamina);
+        UAbilitySystemComponent* AbilitySystem = Character->GetAbilitySystemComponent();
+        FGameplayAbilitySpec* LightSpec = AbilitySystem->FindAbilitySpecFromHandle(LightAbilityHandle);
+        Test->TestTrue(TEXT("IA_LightAttack activated the production GAS ability"),
+            LightSpec != nullptr && bObservedLightAttackActive);
+        AbilitySystem->CancelAbilityHandle(LightAbilityHandle);
+        Test->TestTrue(TEXT("The server can enter Dead for the input gate test"), Character->EnterDeadState());
+
+        const UEnhancedInputComponent* InputComponent = Cast<UEnhancedInputComponent>(Character->InputComponent);
+        const FEnhancedInputActionEventBinding* LightStartedBinding = InputComponent != nullptr
+            ? FindBinding(*InputComponent, Character->GetLightAttackAction(), ETriggerEvent::Started)
+            : nullptr;
+        Test->TestNotNull(TEXT("Light Attack Started binding remains available while Dead"), LightStartedBinding);
+        if (LightStartedBinding != nullptr)
+        {
+            const FInputActionInstance LightInstance(Character->GetLightAttackAction());
+            LightStartedBinding->Execute(LightInstance);
+        }
+        Test->TestFalse(TEXT("Combat input cannot activate an ability after death"),
+            LightSpec != nullptr && LightSpec->IsActive());
 
         return true;
     }
@@ -211,9 +293,13 @@ private:
     double ReleaseTimeSeconds = 0.0;
     FVector InitialLocation = FVector::ZeroVector;
     float InitialControlYaw = 0.0f;
+    float InitialHealth = 0.0f;
+    float InitialStamina = 0.0f;
+    FGameplayAbilitySpecHandle LightAbilityHandle;
     bool bInitialized = false;
     bool bReleasedInput = false;
     bool bObservedSprintSpeed = false;
+    bool bObservedLightAttackActive = false;
 };
 }
 
@@ -224,8 +310,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
 {
-    const AVelrathCharacter* CharacterDefaults = GetDefault<AVelrathCharacter>();
-    TestNotNull(TEXT("The VELRATH Character default object exists"), CharacterDefaults);
+    UClass* CharacterClass = LoadClass<AVelrathCharacter>(
+        nullptr,
+        TEXT("/Game/Characters/BP_VelrathCharacter.BP_VelrathCharacter_C"));
+    const AVelrathCharacter* CharacterDefaults = CharacterClass != nullptr
+        ? Cast<AVelrathCharacter>(CharacterClass->GetDefaultObject())
+        : nullptr;
+    TestNotNull(TEXT("BP_VelrathCharacter loads with its input assets"), CharacterDefaults);
     if (CharacterDefaults == nullptr)
     {
         return false;
@@ -235,11 +326,25 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
     const UInputAction* MoveAction = CharacterDefaults->GetMoveAction();
     const UInputAction* LookAction = CharacterDefaults->GetLookAction();
     const UInputAction* SprintAction = CharacterDefaults->GetSprintAction();
+    const UInputAction* LightAction = CharacterDefaults->GetLightAttackAction();
+    const UInputAction* HeavyAction = CharacterDefaults->GetHeavyAttackAction();
+    const UInputAction* BlockAction = CharacterDefaults->GetBlockAction();
+    const UInputAction* ParryAction = CharacterDefaults->GetParryAction();
+    const UInputAction* DodgeAction = CharacterDefaults->GetDodgeAction();
+    const UInputAction* EchoAction = CharacterDefaults->GetEchoAction();
     TestNotNull(TEXT("Default Input Mapping Context exists"), MappingContext);
     TestNotNull(TEXT("Move Input Action exists"), MoveAction);
     TestNotNull(TEXT("Look Input Action exists"), LookAction);
     TestNotNull(TEXT("Sprint Input Action exists"), SprintAction);
-    if (MappingContext == nullptr || MoveAction == nullptr || LookAction == nullptr || SprintAction == nullptr)
+    TestNotNull(TEXT("Light Attack Input Action exists"), LightAction);
+    TestNotNull(TEXT("Heavy Attack Input Action exists"), HeavyAction);
+    TestNotNull(TEXT("Block Input Action exists"), BlockAction);
+    TestNotNull(TEXT("Parry Input Action exists"), ParryAction);
+    TestNotNull(TEXT("Dodge Input Action exists"), DodgeAction);
+    TestNotNull(TEXT("Echo Input Action exists"), EchoAction);
+    if (MappingContext == nullptr || MoveAction == nullptr || LookAction == nullptr || SprintAction == nullptr ||
+        LightAction == nullptr || HeavyAction == nullptr || BlockAction == nullptr || ParryAction == nullptr ||
+        DodgeAction == nullptr || EchoAction == nullptr)
     {
         return false;
     }
@@ -247,7 +352,13 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Move is an Axis2D action"), MoveAction->ValueType, EInputActionValueType::Axis2D);
     TestEqual(TEXT("Look is an Axis2D action"), LookAction->ValueType, EInputActionValueType::Axis2D);
     TestEqual(TEXT("Sprint is a Boolean action"), SprintAction->ValueType, EInputActionValueType::Boolean);
-    TestEqual(TEXT("The native context contains exactly the requested six key mappings"), MappingContext->GetMappings().Num(), 6);
+    const UInputAction* CombatActions[] = {LightAction, HeavyAction, BlockAction, ParryAction, DodgeAction, EchoAction};
+    for (const UInputAction* CombatAction : CombatActions)
+    {
+        TestEqual(TEXT("Every combat action is Boolean"), CombatAction->ValueType, EInputActionValueType::Boolean);
+    }
+    TestEqual(TEXT("The asset context contains exactly twelve approved key mappings"), MappingContext->GetMappings().Num(), 12);
+    TestEqual(TEXT("Mapping Context asset path"), MappingContext->GetPathName(), FString(TEXT("/Game/Input/IMC_Velrath.IMC_Velrath")));
 
     const FEnhancedActionKeyMapping* ForwardMapping = FindMapping(*MappingContext, MoveAction, EKeys::W);
     const FEnhancedActionKeyMapping* BackwardMapping = FindMapping(*MappingContext, MoveAction, EKeys::S);
@@ -259,6 +370,19 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("D maps to Move"), RightMapping);
     TestNotNull(TEXT("Mouse X/Y maps to Look"), FindMapping(*MappingContext, LookAction, EKeys::Mouse2D));
     TestNotNull(TEXT("Left Shift maps to Sprint"), FindMapping(*MappingContext, SprintAction, EKeys::LeftShift));
+    TestNotNull(TEXT("Left Mouse maps to Light Attack"), FindMapping(*MappingContext, LightAction, EKeys::LeftMouseButton));
+    TestNotNull(TEXT("Right Mouse maps to Heavy Attack"), FindMapping(*MappingContext, HeavyAction, EKeys::RightMouseButton));
+    TestNotNull(TEXT("Q maps to Block"), FindMapping(*MappingContext, BlockAction, EKeys::Q));
+    TestNotNull(TEXT("E maps to Parry"), FindMapping(*MappingContext, ParryAction, EKeys::E));
+    TestNotNull(TEXT("Space maps to Dodge"), FindMapping(*MappingContext, DodgeAction, EKeys::SpaceBar));
+    TestNotNull(TEXT("R maps to Echo"), FindMapping(*MappingContext, EchoAction, EKeys::R));
+
+    TSet<FKey> UniqueKeys;
+    for (const FEnhancedActionKeyMapping& Mapping : MappingContext->GetMappings())
+    {
+        TestTrue(TEXT("Every approved mapping uses a unique key"), !UniqueKeys.Contains(Mapping.Key));
+        UniqueKeys.Add(Mapping.Key);
+    }
 
     TestTrue(
         TEXT("W is swizzled onto the Move Y axis"),
@@ -277,7 +401,9 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
 
     UWorld* World = FAutomationEditorCommonUtils::CreateNewMap();
     TestNotNull(TEXT("An Unreal test world is available"), World);
-    AVelrathCharacter* Character = World != nullptr ? World->SpawnActor<AVelrathCharacter>() : nullptr;
+    AVelrathCharacter* Character = World != nullptr
+        ? World->SpawnActor<AVelrathCharacter>(CharacterClass)
+        : nullptr;
     TestNotNull(TEXT("A VELRATH Character can be spawned"), Character);
     if (Character == nullptr)
     {
@@ -286,7 +412,9 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
 
     UEnhancedInputComponent* InputComponent = NewObject<UEnhancedInputComponent>(Character);
     Character->SetupPlayerInputComponent(InputComponent);
-    TestEqual(TEXT("Move, Look, and Sprint expose five runtime event bindings"), InputComponent->GetActionEventBindings().Num(), 5);
+    TestEqual(TEXT("Locomotion and combat expose twenty-three runtime event bindings"), InputComponent->GetActionEventBindings().Num(), 23);
+    Character->SetupPlayerInputComponent(InputComponent);
+    TestEqual(TEXT("Repeated setup does not duplicate input bindings"), InputComponent->GetActionEventBindings().Num(), 23);
 
     const FEnhancedInputActionEventBinding* MoveBinding =
         FindBinding(*InputComponent, Character->GetMoveAction(), ETriggerEvent::Triggered);
@@ -303,6 +431,12 @@ bool FVelrathInputBindingsTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("Sprint binds Started"), SprintStartedBinding);
     TestNotNull(TEXT("Sprint binds Completed"), SprintCompletedBinding);
     TestNotNull(TEXT("Sprint binds Canceled"), SprintCanceledBinding);
+    for (const UInputAction* CombatAction : CombatActions)
+    {
+        TestNotNull(TEXT("Combat action binds Started"), FindBinding(*InputComponent, CombatAction, ETriggerEvent::Started));
+        TestNotNull(TEXT("Combat action binds Completed"), FindBinding(*InputComponent, CombatAction, ETriggerEvent::Completed));
+        TestNotNull(TEXT("Combat action binds Canceled"), FindBinding(*InputComponent, CombatAction, ETriggerEvent::Canceled));
+    }
 
     const FInputActionInstance SprintInstance(Character->GetSprintAction());
     TestFalse(TEXT("Character starts without sprint intent"), Character->GetVelrathCharacterMovement()->WantsToSprint());

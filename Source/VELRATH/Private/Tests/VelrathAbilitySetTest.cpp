@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "Abilities/VelrathAbilitySet.h"
+#include "Abilities/VelrathLightAttackAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Attributes/VelrathAttributeSet.h"
 #include "Engine/World.h"
@@ -89,10 +90,13 @@ bool FVelrathAbilitySetContentTest::RunTest(const FString& Parameters)
         EDataValidationResult::Valid);
     TestEqual(TEXT("Shared startup asset has no validation errors"), ValidationContext.GetNumErrors(), 0u);
 
-    TestEqual(
-        TEXT("Production startup asset does not contain placeholder combat abilities"),
-        StartupAsset->GetGrantedAbilities().Num(),
-        0);
+    TestEqual(TEXT("Production startup asset contains exactly one ability"),
+        StartupAsset->GetGrantedAbilities().Num(), 1);
+    if (StartupAsset->GetGrantedAbilities().Num() == 1)
+    {
+        TestTrue(TEXT("The sole production startup ability is Light Attack"),
+            StartupAsset->GetGrantedAbilities()[0] == UVelrathLightAttackAbility::StaticClass());
+    }
 
     UVelrathAbilitySet* EmptyAbilitySet = MakeAbilitySet(*StartupAsset, {});
     TestTrue(

@@ -20,6 +20,9 @@ void UVelrathCombatStateTestAbility::ActivateAbility(
 UVelrathLightStateTestAbility::UVelrathLightStateTestAbility()
 {
     ConfigureCombatState(VelrathGameplayTags::State_Combat_LightAttack, true, true);
+    FGameplayTagContainer AssetTags = GetAssetTags();
+    AssetTags.AddTag(VelrathGameplayTags::Input_Ability_Attack_Light);
+    SetAssetTags(AssetTags);
 }
 
 UVelrathHeavyStateTestAbility::UVelrathHeavyStateTestAbility()

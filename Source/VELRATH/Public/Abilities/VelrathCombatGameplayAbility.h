@@ -96,6 +96,7 @@ public:
     EVelrathCombatActionPhase GetCombatPhase() const { return CombatPhase; }
     EVelrathCombatActionEndReason GetLastEndReason() const { return LastEndReason; }
     const FGameplayTag& GetCombatStateTag() const { return CombatStateTag; }
+    const FVelrathCombatTimingDefinition& GetCombatTimingDefinition() const { return TimingDefinition; }
     bool IsCombatTimingActive() const { return bCombatTimingActive; }
     bool IsCancelTransitionAllowed(FGameplayTag TargetActionState) const;
     bool TryActivateCancelTransition(FGameplayAbilitySpecHandle TargetAbilityHandle);

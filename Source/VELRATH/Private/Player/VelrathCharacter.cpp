@@ -9,7 +9,6 @@
 #include "Attributes/VelrathAttributeSet.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "EnhancedActionKeyMapping.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -18,9 +17,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
-#include "InputCoreTypes.h"
 #include "InputMappingContext.h"
-#include "InputModifiers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogVelrathCharacter, Log, All);
 
@@ -54,35 +51,6 @@ AVelrathCharacter::AVelrathCharacter(const FObjectInitializer& ObjectInitializer
     FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
     FollowCamera->FieldOfView = 80.0f;
     FollowCamera->bUsePawnControlRotation = false;
-
-    DefaultMappingContext = CreateDefaultSubobject<UInputMappingContext>(TEXT("DefaultMappingContext"));
-
-    MoveAction = CreateDefaultSubobject<UInputAction>(TEXT("MoveAction"));
-    MoveAction->ValueType = EInputActionValueType::Axis2D;
-
-    LookAction = CreateDefaultSubobject<UInputAction>(TEXT("LookAction"));
-    LookAction->ValueType = EInputActionValueType::Axis2D;
-
-    SprintAction = CreateDefaultSubobject<UInputAction>(TEXT("SprintAction"));
-    SprintAction->ValueType = EInputActionValueType::Boolean;
-
-    UInputModifierSwizzleAxis* ForwardSwizzle =
-        CreateDefaultSubobject<UInputModifierSwizzleAxis>(TEXT("MoveForwardSwizzle"));
-    UInputModifierNegate* BackwardNegate =
-        CreateDefaultSubobject<UInputModifierNegate>(TEXT("MoveBackwardNegate"));
-    UInputModifierSwizzleAxis* BackwardSwizzle =
-        CreateDefaultSubobject<UInputModifierSwizzleAxis>(TEXT("MoveBackwardSwizzle"));
-    UInputModifierNegate* LeftNegate =
-        CreateDefaultSubobject<UInputModifierNegate>(TEXT("MoveLeftNegate"));
-
-    DefaultMappingContext->MapKey(MoveAction, EKeys::W).Modifiers.Add(ForwardSwizzle);
-    FEnhancedActionKeyMapping& BackwardMapping = DefaultMappingContext->MapKey(MoveAction, EKeys::S);
-    BackwardMapping.Modifiers.Add(BackwardNegate);
-    BackwardMapping.Modifiers.Add(BackwardSwizzle);
-    DefaultMappingContext->MapKey(MoveAction, EKeys::A).Modifiers.Add(LeftNegate);
-    DefaultMappingContext->MapKey(MoveAction, EKeys::D);
-    DefaultMappingContext->MapKey(LookAction, EKeys::Mouse2D);
-    DefaultMappingContext->MapKey(SprintAction, EKeys::LeftShift);
 
     AbilitySystemComponent = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
     AbilitySystemComponent->SetIsReplicated(true);
@@ -123,11 +91,39 @@ void AVelrathCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
     Super::SetupPlayerInputComponent(PlayerInputComponent);
 
     UEnhancedInputComponent* EnhancedInputComponent = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
+    if (BoundEnhancedInputComponent.Get() == EnhancedInputComponent)
+    {
+        return;
+    }
+    BoundEnhancedInputComponent = EnhancedInputComponent;
+
     EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
     EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::Look);
     EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &ThisClass::StartSprinting);
     EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &ThisClass::StopSprinting);
     EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ThisClass::StopSprinting);
+
+    const auto BindCombatAction = [this, EnhancedInputComponent](const UInputAction* Action, const FGameplayTag InputTag)
+    {
+        if (Action == nullptr)
+        {
+            return;
+        }
+
+        EnhancedInputComponent->BindAction(
+            Action, ETriggerEvent::Started, this, &ThisClass::AbilityInputPressed, InputTag);
+        EnhancedInputComponent->BindAction(
+            Action, ETriggerEvent::Completed, this, &ThisClass::AbilityInputReleased, InputTag);
+        EnhancedInputComponent->BindAction(
+            Action, ETriggerEvent::Canceled, this, &ThisClass::AbilityInputReleased, InputTag);
+    };
+
+    BindCombatAction(LightAttackAction, VelrathGameplayTags::Input_Ability_Attack_Light);
+    BindCombatAction(HeavyAttackAction, VelrathGameplayTags::Input_Ability_Attack_Heavy);
+    BindCombatAction(BlockAction, VelrathGameplayTags::Input_Ability_Block);
+    BindCombatAction(ParryAction, VelrathGameplayTags::Input_Ability_Parry);
+    BindCombatAction(DodgeAction, VelrathGameplayTags::Input_Ability_Dodge);
+    BindCombatAction(EchoAction, VelrathGameplayTags::Input_Ability_Echo_Cast);
 }
 
 void AVelrathCharacter::ApplyDefaultMappingContext()
@@ -181,6 +177,55 @@ void AVelrathCharacter::StopSprinting()
     GetVelrathCharacterMovement()->SetWantsToSprint(false);
 }
 
+void AVelrathCharacter::AbilityInputPressed(const FInputActionValue& Value, const FGameplayTag InputTag)
+{
+    RouteAbilityInput(InputTag, true);
+}
+
+void AVelrathCharacter::AbilityInputReleased(const FInputActionValue& Value, const FGameplayTag InputTag)
+{
+    RouteAbilityInput(InputTag, false);
+}
+
+void AVelrathCharacter::RouteAbilityInput(const FGameplayTag InputTag, const bool bPressed)
+{
+    if (!IsLocallyControlled() || !InputTag.IsValid() || AbilitySystemComponent == nullptr ||
+        !AbilitySystemComponent->AbilityActorInfo.IsValid())
+    {
+        return;
+    }
+
+    if (bPressed &&
+        (AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) ||
+            AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Respawn)))
+    {
+        return;
+    }
+
+    FScopedAbilityListLock AbilityListLock(*AbilitySystemComponent);
+    for (FGameplayAbilitySpec& AbilitySpec : AbilitySystemComponent->GetActivatableAbilities())
+    {
+        const UGameplayAbility* Ability = AbilitySpec.Ability;
+        if (Ability == nullptr || !Ability->GetAssetTags().HasTagExact(InputTag))
+        {
+            continue;
+        }
+
+        if (bPressed)
+        {
+            AbilitySystemComponent->AbilitySpecInputPressed(AbilitySpec);
+            if (!AbilitySpec.IsActive())
+            {
+                AbilitySystemComponent->TryActivateAbility(AbilitySpec.Handle);
+            }
+        }
+        else
+        {
+            AbilitySystemComponent->AbilitySpecInputReleased(AbilitySpec);
+        }
+    }
+}
+
 void AVelrathCharacter::PossessedBy(AController* NewController)
 {
     Super::PossessedBy(NewController);
@@ -197,6 +242,7 @@ void AVelrathCharacter::PossessedBy(AController* NewController)
 void AVelrathCharacter::UnPossessed()
 {
     StopSprinting();
+    BoundEnhancedInputComponent.Reset();
     Super::UnPossessed();
 }
 

@@ -4,6 +4,10 @@
 #include "Components/PIENetworkComponent.h"
 
 #include "EnhancedInputSubsystems.h"
+#include "EnhancedInputComponent.h"
+#include "Abilities/VELRATHGameplayTags.h"
+#include "AbilitySystemComponent.h"
+#include "Attributes/VelrathAttributeSet.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/NetConnection.h"
@@ -82,6 +86,23 @@ void InjectMovementInput(AVelrathCharacter& Character, const bool bMoveForward, 
         {});
 }
 
+void InjectCombatInput(AVelrathCharacter& Character, const bool bPressed)
+{
+    UEnhancedInputLocalPlayerSubsystem* InputSubsystem = GetInputSubsystem(Character);
+    check(InputSubsystem != nullptr);
+    const UInputAction* CombatActions[] = {
+        Character.GetLightAttackAction(),
+        Character.GetHeavyAttackAction(),
+        Character.GetBlockAction(),
+        Character.GetParryAction(),
+        Character.GetDodgeAction(),
+        Character.GetEchoAction()};
+    for (const UInputAction* CombatAction : CombatActions)
+    {
+        InputSubsystem->InjectInputForAction(CombatAction, FInputActionValue(bPressed), {}, {});
+    }
+}
+
 float PlanarDistance(const FVector& A, const FVector& B)
 {
     return FVector::Dist2D(A, B);
@@ -130,6 +151,8 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
     float RemoteSprintSpeed = 0.0f;
     float MaxStoppedError = 0.0f;
     float MaxCorrectionError = 0.0f;
+    float InitialHealth = 0.0f;
+    float InitialStamina = 0.0f;
 
     BEFORE_EACH()
     {
@@ -195,6 +218,56 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 State.TargetCharacter = FindMovementCharacterForPlayerId(*State.World, TargetPlayerId);
                 return State.TargetCharacter != nullptr;
             })
+            .ThenServer(TEXT("Capture authoritative attributes before combat input"), [this](FVelrathMovementNetworkState& State)
+            {
+                InitialHealth = State.TargetCharacter->GetVelrathAttributeSet()->GetHealth();
+                InitialStamina = State.TargetCharacter->GetVelrathAttributeSet()->GetStamina();
+            })
+            .ThenClient(TEXT("Prepare owning-client combat input"), MovementOwningClientIndex,
+                [this](FVelrathMovementNetworkState& State)
+                {
+                    ASSERT_THAT(IsTrue(State.TargetCharacter->IsLocallyControlled(),
+                        TEXT("Only the owning client may route combat input.")));
+                    ASSERT_THAT(IsNotNull(GetInputSubsystem(*State.TargetCharacter),
+                        TEXT("Owning client must have Enhanced Input for combat routing.")));
+                    State.PhaseStartSeconds = State.World->GetTimeSeconds();
+                })
+            .UntilClient(TEXT("Route all absent combat abilities safely"), MovementOwningClientIndex,
+                [](FVelrathMovementNetworkState& State)
+                {
+                    InjectCombatInput(*State.TargetCharacter, true);
+                    return State.World->GetTimeSeconds() - State.PhaseStartSeconds >= 0.1f;
+                })
+            .ThenClient(TEXT("Release all combat inputs"), MovementOwningClientIndex,
+                [](FVelrathMovementNetworkState& State)
+                {
+                    InjectCombatInput(*State.TargetCharacter, false);
+                })
+            .ThenClient(TEXT("Reject combat input routing on remote proxy"), MovementRemoteClientIndex,
+                [this](FVelrathMovementNetworkState& State)
+                {
+                    ASSERT_THAT(IsFalse(State.TargetCharacter->IsLocallyControlled(),
+                        TEXT("Remote proxy must not be locally controlled.")));
+                    ASSERT_THAT(IsNull(GetInputSubsystem(*State.TargetCharacter),
+                        TEXT("Remote proxy must not own an Enhanced Input subsystem.")));
+                })
+            .ThenServer(TEXT("Validate combat input cannot mutate authority without abilities"),
+                [this](FVelrathMovementNetworkState& State)
+                {
+                    const UAbilitySystemComponent* AbilitySystem =
+                        State.TargetCharacter->GetAbilitySystemComponent();
+                    ASSERT_THAT(IsNear(InitialHealth,
+                        State.TargetCharacter->GetVelrathAttributeSet()->GetHealth(),
+                        UE_SMALL_NUMBER,
+                        TEXT("Client combat input must not change authoritative Health.")));
+                    ASSERT_THAT(IsNear(InitialStamina,
+                        State.TargetCharacter->GetVelrathAttributeSet()->GetStamina(),
+                        UE_SMALL_NUMBER,
+                        TEXT("Client combat input must not change authoritative Stamina.")));
+                    ASSERT_THAT(IsTrue(AbilitySystem->HasMatchingGameplayTag(
+                            VelrathGameplayTags::State_Combat_Locomotion),
+                        TEXT("Absent combat abilities must not change authoritative Combat State.")));
+                })
             .ThenServer(TEXT("Create server movement test floor"), [](FVelrathMovementNetworkState& State)
             {
                 SpawnMovementTestFloor(*State.World, State.TargetCharacter->GetActorLocation());
@@ -375,10 +448,18 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
             .UntilClient(TEXT("Wait for owner after repossession"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 APlayerController* LocalController = State.World->GetFirstPlayerController();
+                const UEnhancedInputComponent* InputComponent =
+                    Cast<UEnhancedInputComponent>(State.TargetCharacter->InputComponent);
+                UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+                    GetInputSubsystem(*State.TargetCharacter);
                 return LocalController != nullptr
                     && LocalController->GetPawn() == State.TargetCharacter
                     && !State.TargetCharacter->GetVelrathCharacterMovement()->WantsToSprint()
-                    && FMath::IsNearlyEqual(State.TargetCharacter->GetCharacterMovement()->GetMaxSpeed(), WalkSpeed);
+                    && FMath::IsNearlyEqual(State.TargetCharacter->GetCharacterMovement()->GetMaxSpeed(), WalkSpeed)
+                    && InputComponent != nullptr
+                    && InputComponent->GetActionEventBindings().Num() == 23
+                    && InputSubsystem != nullptr
+                    && InputSubsystem->HasMappingContext(State.TargetCharacter->GetDefaultMappingContext());
             })
             .ThenClients(TEXT("Remember old pawn before respawn"), [](FVelrathMovementNetworkState& State)
             {
@@ -414,6 +495,21 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 return !Replacement->GetVelrathCharacterMovement()->WantsToSprint()
                     && FMath::IsNearlyEqual(Replacement->GetCharacterMovement()->MaxWalkSpeed, WalkSpeed);
             })
+            .ThenClient(TEXT("Validate combat input after replacement"), MovementOwningClientIndex,
+                [this](FVelrathMovementNetworkState& State)
+                {
+                    const UEnhancedInputComponent* InputComponent =
+                        Cast<UEnhancedInputComponent>(State.TargetCharacter->InputComponent);
+                    UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+                        GetInputSubsystem(*State.TargetCharacter);
+                    ASSERT_THAT(IsNotNull(InputComponent,
+                        TEXT("Replacement owner must receive an Enhanced Input component.")));
+                    ASSERT_THAT(AreEqual(23, InputComponent->GetActionEventBindings().Num(),
+                        TEXT("Replacement owner must receive one complete, non-duplicated binding set.")));
+                    ASSERT_THAT(IsTrue(InputSubsystem != nullptr &&
+                            InputSubsystem->HasMappingContext(State.TargetCharacter->GetDefaultMappingContext()),
+                        TEXT("Replacement owner must restore IMC_Velrath.")));
+                })
             .Then(TEXT("Record movement replication evidence"), [this]()
             {
                 TestRunner->AddInfo(FString::Printf(

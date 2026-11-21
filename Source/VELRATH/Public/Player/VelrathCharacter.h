@@ -12,6 +12,7 @@ class UCameraComponent;
 class UInputAction;
 class UInputComponent;
 class UInputMappingContext;
+class UEnhancedInputComponent;
 class USpringArmComponent;
 class UVelrathAttributeSet;
 class UVelrathCharacterMovementComponent;
@@ -66,6 +67,12 @@ public:
     const UInputAction* GetMoveAction() const { return MoveAction; }
     const UInputAction* GetLookAction() const { return LookAction; }
     const UInputAction* GetSprintAction() const { return SprintAction; }
+    const UInputAction* GetLightAttackAction() const { return LightAttackAction; }
+    const UInputAction* GetHeavyAttackAction() const { return HeavyAttackAction; }
+    const UInputAction* GetBlockAction() const { return BlockAction; }
+    const UInputAction* GetParryAction() const { return ParryAction; }
+    const UInputAction* GetDodgeAction() const { return DodgeAction; }
+    const UInputAction* GetEchoAction() const { return EchoAction; }
 
 private:
     void ApplyDefaultMappingContext();
@@ -73,6 +80,9 @@ private:
     void Look(const FInputActionValue& Value);
     void StartSprinting();
     void StopSprinting();
+    void AbilityInputPressed(const FInputActionValue& Value, FGameplayTag InputTag);
+    void AbilityInputReleased(const FInputActionValue& Value, FGameplayTag InputTag);
+    void RouteAbilityInput(FGameplayTag InputTag, bool bPressed);
     void InitializeAbilityActorInfo();
     void InitializeDefaultAttributes();
     void RetireAbilitySystem();
@@ -109,17 +119,38 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UCameraComponent> FollowCamera;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UInputMappingContext> DefaultMappingContext;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UInputAction> MoveAction;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UInputAction> LookAction;
 
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UInputAction> SprintAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> LightAttackAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> HeavyAttackAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> BlockAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> ParryAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> DodgeAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Combat", meta = (AllowPrivateAccess = "true"))
+    TObjectPtr<UInputAction> EchoAction;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UEnhancedInputComponent> BoundEnhancedInputComponent;
 
     // Starting framing hypothesis. Applied to the local PlayerController's ControlRotation after possession.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|Configuration", meta = (AllowPrivateAccess = "true", ClampMin = "-89.0", ClampMax = "89.0", Units = "deg"))

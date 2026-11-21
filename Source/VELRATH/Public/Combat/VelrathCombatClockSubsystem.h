@@ -30,6 +30,7 @@ public:
     bool IsGameplayClockActive() const { return bGameplayClockActive; }
     const FGuid& GetClockEpoch() const { return ClockEpoch; }
     FVelrathCombatStepDelegate& OnCombatStep() { return CombatStepDelegate; }
+    uint64 AllocateActionInstanceId();
 
 protected:
     virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override;
@@ -44,6 +45,7 @@ private:
     FVelrathCombatClock Clock;
     FGuid ClockEpoch;
     FVelrathCombatStepDelegate CombatStepDelegate;
+    uint64 NextActionInstanceId = 1;
     double AnchorElapsedSeconds = 0.0;
     uint32 LastWorldTickStepCount = 0;
     uint32 ConsecutiveBacklogWorldTicks = 0;

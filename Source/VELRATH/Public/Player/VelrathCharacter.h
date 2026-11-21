@@ -4,6 +4,7 @@
 #include "Abilities/VelrathAbilitySet.h"
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "GameplayTagContainer.h"
 #include "VelrathCharacter.generated.h"
 
 class UAbilitySystemComponent;
@@ -44,6 +45,7 @@ public:
     }
     bool GrantStartupAbilities();
     bool RemoveStartupAbilities();
+    bool EnterDeadState();
 
 #if WITH_EDITOR
     void SetStartupAbilitySet(UVelrathAbilitySet* InAbilitySet) { StartupAbilitySet = InAbilitySet; }
@@ -74,6 +76,9 @@ private:
     void InitializeAbilityActorInfo();
     void InitializeDefaultAttributes();
     void RetireAbilitySystem();
+    void BindCombatStateTags();
+    void RefreshLocomotionState();
+    void HandleOwnedGameplayTagChanged(FGameplayTag ChangedTag, int32 NewCount);
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Abilities", meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
@@ -92,6 +97,8 @@ private:
 
     UPROPERTY(Transient)
     bool bAbilitySystemRetired = false;
+
+    FDelegateHandle CombatStateTagChangedHandle;
 
     UPROPERTY(Transient)
     FVelrathAbilitySetGrantedHandles StartupAbilityHandles;

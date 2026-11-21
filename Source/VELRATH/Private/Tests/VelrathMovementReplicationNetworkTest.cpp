@@ -25,8 +25,8 @@ namespace
 {
 DEFINE_LOG_CATEGORY_STATIC(LogVelrathMovementNetworkTest, Log, All);
 
-constexpr int32 OwningClientIndex = 0;
-constexpr int32 RemoteClientIndex = 1;
+constexpr int32 MovementOwningClientIndex = 0;
+constexpr int32 MovementRemoteClientIndex = 1;
 constexpr float WalkSpeed = 520.0f;
 constexpr float SprintSpeed = 660.0f;
 constexpr float SpeedTolerance = 8.0f;
@@ -43,7 +43,7 @@ struct FVelrathMovementNetworkState : public FBasePIENetworkComponentState
     float MaxObservedPlanarSpeed = 0.0f;
 };
 
-AVelrathCharacter* FindCharacterForPlayerId(UWorld& World, const int32 PlayerId)
+AVelrathCharacter* FindMovementCharacterForPlayerId(UWorld& World, const int32 PlayerId)
 {
     for (TActorIterator<AVelrathCharacter> It(&World); It; ++It)
     {
@@ -146,12 +146,12 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
         Network
             .UntilServer(TEXT("Wait for two real client connections and target pawn"), [this](FVelrathMovementNetworkState& State)
             {
-                if (State.ClientConnections.Num() != 2 || State.ClientConnections[OwningClientIndex] == nullptr)
+                if (State.ClientConnections.Num() != 2 || State.ClientConnections[MovementOwningClientIndex] == nullptr)
                 {
                     return false;
                 }
 
-                APlayerController* TargetController = State.ClientConnections[OwningClientIndex]->PlayerController;
+                APlayerController* TargetController = State.ClientConnections[MovementOwningClientIndex]->PlayerController;
                 AVelrathCharacter* Character = TargetController != nullptr
                     ? Cast<AVelrathCharacter>(TargetController->GetPawn())
                     : nullptr;
@@ -173,7 +173,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                     TEXT("Movement test must use the real IpNetDriver.")));
                 ASSERT_THAT(AreEqual(2, State.ClientConnections.Num(), TEXT("Movement test requires two UNetConnections.")));
 
-                APlayerController* ObserverController = State.ClientConnections[RemoteClientIndex]->PlayerController;
+                APlayerController* ObserverController = State.ClientConnections[MovementRemoteClientIndex]->PlayerController;
                 AVelrathCharacter* ObserverCharacter = ObserverController != nullptr
                     ? Cast<AVelrathCharacter>(ObserverController->GetPawn())
                     : nullptr;
@@ -192,7 +192,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
             })
             .UntilClients(TEXT("Resolve target pawn on owner and remote"), [this](FVelrathMovementNetworkState& State)
             {
-                State.TargetCharacter = FindCharacterForPlayerId(*State.World, TargetPlayerId);
+                State.TargetCharacter = FindMovementCharacterForPlayerId(*State.World, TargetPlayerId);
                 return State.TargetCharacter != nullptr;
             })
             .ThenServer(TEXT("Create server movement test floor"), [](FVelrathMovementNetworkState& State)
@@ -213,11 +213,11 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 InitialServerLocation = State.TargetCharacter->GetActorLocation();
                 return true;
             })
-            .UntilClient(TEXT("Wait for grounded owning client movement"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .UntilClient(TEXT("Wait for grounded owning client movement"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 return State.TargetCharacter->GetCharacterMovement()->IsMovingOnGround();
             })
-            .ThenClient(TEXT("Set camera yaw and prepare walk input"), OwningClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Set camera yaw and prepare walk input"), MovementOwningClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 APlayerController* LocalController = State.World->GetFirstPlayerController();
                 ASSERT_THAT(IsTrue(LocalController != nullptr && LocalController->GetPawn() == State.TargetCharacter, TEXT("Owning client must possess the target pawn.")));
@@ -226,7 +226,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 State.PhaseStartSeconds = State.World->GetTimeSeconds();
                 State.MaxObservedPlanarSpeed = 0.0f;
             })
-            .UntilClient(TEXT("Move owner through Enhanced Input at walk speed"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .UntilClient(TEXT("Move owner through Enhanced Input at walk speed"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 InjectMovementInput(*State.TargetCharacter, true, false);
                 State.MaxObservedPlanarSpeed = FMath::Max(
@@ -243,20 +243,20 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 ASSERT_THAT(IsTrue(FMath::Abs(Delta.X) < FMath::Abs(Delta.Y) * 0.25f, TEXT("Movement direction must follow camera yaw.")));
                 ASSERT_THAT(IsFalse(State.TargetCharacter->GetVelrathCharacterMovement()->WantsToSprint(), TEXT("Server must remain in walk state.")));
             })
-            .ThenClient(TEXT("Measure owner walk prediction"), OwningClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Measure owner walk prediction"), MovementOwningClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 OwnerWalkSpeed = State.MaxObservedPlanarSpeed;
                 ASSERT_THAT(IsNear(WalkSpeed, OwnerWalkSpeed, SpeedTolerance, TEXT("Owner walk prediction must reach 520 cm/s.")));
                 State.PhaseStartSeconds = State.World->GetTimeSeconds();
                 State.MaxObservedPlanarSpeed = 0.0f;
             })
-            .ThenClient(TEXT("Measure remote walk replication"), RemoteClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Measure remote walk replication"), MovementRemoteClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 RemoteWalkSpeed = State.TargetCharacter->GetVelocity().Size2D();
                 ASSERT_THAT(IsTrue(State.TargetCharacter->GetLocalRole() == ROLE_SimulatedProxy, TEXT("Remote target must be a simulated proxy.")));
                 ASSERT_THAT(IsTrue(PlanarDistance(InitialServerLocation, State.TargetCharacter->GetActorLocation()) > 100.0f, TEXT("Remote client must receive target movement.")));
             })
-            .UntilClient(TEXT("Sprint owner through predicted Enhanced Input"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .UntilClient(TEXT("Sprint owner through predicted Enhanced Input"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 InjectMovementInput(*State.TargetCharacter, true, true);
                 State.MaxObservedPlanarSpeed = FMath::Max(
@@ -270,13 +270,13 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 ASSERT_THAT(IsTrue(State.TargetCharacter->GetVelrathCharacterMovement()->WantsToSprint(), TEXT("Server must receive sprint in compressed movement flags.")));
                 ASSERT_THAT(IsNear(SprintSpeed, ServerSprintSpeed, SpeedTolerance, TEXT("Server sprint speed must be 660 cm/s.")));
             })
-            .ThenClient(TEXT("Measure owner sprint prediction and release input"), OwningClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Measure owner sprint prediction and release input"), MovementOwningClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 OwnerSprintSpeed = State.MaxObservedPlanarSpeed;
                 ASSERT_THAT(IsNear(SprintSpeed, OwnerSprintSpeed, SpeedTolerance, TEXT("Owner sprint prediction must reach 660 cm/s.")));
                 InjectMovementInput(*State.TargetCharacter, false, false);
             })
-            .ThenClient(TEXT("Measure remote sprint replication"), RemoteClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Measure remote sprint replication"), MovementRemoteClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 RemoteSprintSpeed = State.TargetCharacter->GetVelocity().Size2D();
             })
@@ -295,11 +295,11 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 return State.TargetCharacter->GetVelocity().Size2D() <= StopSpeedTolerance
                     && PlanarDistance(ServerStoppedLocation, State.TargetCharacter->GetActorLocation()) <= PositionTolerance;
             })
-            .ThenClient(TEXT("Capture stopped owner location"), OwningClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Capture stopped owner location"), MovementOwningClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 OwnerStoppedLocation = State.TargetCharacter->GetActorLocation();
             })
-            .ThenClient(TEXT("Capture stopped remote location"), RemoteClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Capture stopped remote location"), MovementRemoteClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 RemoteStoppedLocation = State.TargetCharacter->GetActorLocation();
                 MaxStoppedError = FMath::Max3(
@@ -312,7 +312,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
             {
                 ServerBeforeAdversarialInput = State.TargetCharacter->GetActorLocation();
             })
-            .ThenClient(TEXT("Attempt client-only teleport and invalid local speed"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Attempt client-only teleport and invalid local speed"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 State.TargetCharacter->GetCharacterMovement()->MaxWalkSpeed = 5000.0f;
                 State.TargetCharacter->SetActorLocation(
@@ -322,12 +322,12 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                     ETeleportType::TeleportPhysics);
                 State.PhaseStartSeconds = State.World->GetTimeSeconds();
             })
-            .UntilClient(TEXT("Send adversarial movement through normal ServerMove"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .UntilClient(TEXT("Send adversarial movement through normal ServerMove"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 InjectMovementInput(*State.TargetCharacter, true, false);
                 return State.World->GetTimeSeconds() - State.PhaseStartSeconds >= AdversarialPhaseSeconds;
             })
-            .ThenClient(TEXT("Restore approved local speed and stop"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Restore approved local speed and stop"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 State.TargetCharacter->GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
                 InjectMovementInput(*State.TargetCharacter, false, false);
@@ -350,11 +350,11 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 return State.TargetCharacter->GetVelocity().Size2D() <= StopSpeedTolerance
                     && PlanarDistance(ServerCorrectedLocation, State.TargetCharacter->GetActorLocation()) <= PositionTolerance;
             })
-            .ThenClient(TEXT("Capture corrected owner location"), OwningClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Capture corrected owner location"), MovementOwningClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 OwnerCorrectedLocation = State.TargetCharacter->GetActorLocation();
             })
-            .ThenClient(TEXT("Capture corrected remote location"), RemoteClientIndex, [this](FVelrathMovementNetworkState& State)
+            .ThenClient(TEXT("Capture corrected remote location"), MovementRemoteClientIndex, [this](FVelrathMovementNetworkState& State)
             {
                 RemoteCorrectedLocation = State.TargetCharacter->GetActorLocation();
                 MaxCorrectionError = FMath::Max3(
@@ -372,7 +372,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
                 ASSERT_THAT(IsTrue(Controller->GetPawn() == State.TargetCharacter, TEXT("Server must repossess the same pawn.")));
                 ASSERT_THAT(IsFalse(State.TargetCharacter->GetVelrathCharacterMovement()->WantsToSprint(), TEXT("Repossession must clear sprint intent.")));
             })
-            .UntilClient(TEXT("Wait for owner after repossession"), OwningClientIndex, [](FVelrathMovementNetworkState& State)
+            .UntilClient(TEXT("Wait for owner after repossession"), MovementOwningClientIndex, [](FVelrathMovementNetworkState& State)
             {
                 APlayerController* LocalController = State.World->GetFirstPlayerController();
                 return LocalController != nullptr
@@ -404,7 +404,7 @@ NETWORK_TEST_CLASS(FVelrathMovementReplicationNetworkTest, "VELRATH.Network.Move
             })
             .UntilClients(TEXT("Wait for clean replacement pawn"), [this](FVelrathMovementNetworkState& State)
             {
-                AVelrathCharacter* Replacement = FindCharacterForPlayerId(*State.World, TargetPlayerId);
+                AVelrathCharacter* Replacement = FindMovementCharacterForPlayerId(*State.World, TargetPlayerId);
                 if (Replacement == nullptr || Replacement == State.PreviousTargetCharacter)
                 {
                     return false;

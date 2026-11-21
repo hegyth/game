@@ -92,10 +92,21 @@ bool UVelrathCombatClockSubsystem::DoesSupportWorldType(const EWorldType::Type W
     return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
 }
 
+uint64 UVelrathCombatClockSubsystem::AllocateActionInstanceId()
+{
+    if (!bGameplayClockActive || NextActionInstanceId == 0)
+    {
+        return 0;
+    }
+
+    return NextActionInstanceId++;
+}
+
 void UVelrathCombatClockSubsystem::ResetRuntimeState()
 {
     Clock.Reset();
     ClockEpoch.Invalidate();
+    NextActionInstanceId = 1;
     AnchorElapsedSeconds = 0.0;
     LastWorldTickStepCount = 0;
     ConsecutiveBacklogWorldTicks = 0;

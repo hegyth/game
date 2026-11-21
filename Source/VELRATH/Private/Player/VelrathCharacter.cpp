@@ -3,6 +3,7 @@
 #include "Player/VelrathCharacterMovementComponent.h"
 
 #include "Abilities/VelrathAbilitySet.h"
+#include "Abilities/VELRATHGameplayTags.h"
 #include "AbilitySystemComponent.h"
 #include "ActiveGameplayEffectHandle.h"
 #include "Attributes/VelrathAttributeSet.h"
@@ -221,6 +222,81 @@ void AVelrathCharacter::InitializeAbilityActorInfo()
 {
     AbilitySystemComponent->AddAttributeSetSubobject(AttributeSet.Get());
     AbilitySystemComponent->InitAbilityActorInfo(this, this);
+    BindCombatStateTags();
+    RefreshLocomotionState();
+}
+
+void AVelrathCharacter::BindCombatStateTags()
+{
+    if (CombatStateTagChangedHandle.IsValid())
+    {
+        return;
+    }
+
+    CombatStateTagChangedHandle = AbilitySystemComponent->RegisterGenericGameplayTagEvent().AddUObject(
+        this,
+        &ThisClass::HandleOwnedGameplayTagChanged);
+}
+
+void AVelrathCharacter::HandleOwnedGameplayTagChanged(const FGameplayTag ChangedTag, const int32 NewCount)
+{
+    RefreshLocomotionState();
+}
+
+void AVelrathCharacter::RefreshLocomotionState()
+{
+    if (AbilitySystemComponent == nullptr || !AbilitySystemComponent->AbilityActorInfo.IsValid())
+    {
+        return;
+    }
+
+    FGameplayTagContainer ActionStates;
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_LightAttack);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_HeavyAttack);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_Block);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_Parry);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_Dodge);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_AbilityCast);
+    ActionStates.AddTag(VelrathGameplayTags::State_Combat_EchoCast);
+    const bool bHasActionState = AbilitySystemComponent->HasAnyMatchingGameplayTags(ActionStates);
+    const bool bHasControlState =
+        AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Control_Stagger) ||
+        AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Control_GuardBreak);
+    const bool bHasNonLivingState =
+        AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) ||
+        AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Respawn);
+    const int32 DesiredCount = bHasActionState || bHasControlState || bHasNonLivingState ? 0 : 1;
+    const EGameplayTagReplicationState ReplicationState = HasAuthority()
+        ? EGameplayTagReplicationState::CountToOwner
+        : EGameplayTagReplicationState::None;
+
+    if (AbilitySystemComponent->GetGameplayTagCount(VelrathGameplayTags::State_Combat_Locomotion) != DesiredCount)
+    {
+        AbilitySystemComponent->SetLooseGameplayTagCount(
+            VelrathGameplayTags::State_Combat_Locomotion,
+            DesiredCount,
+            ReplicationState);
+    }
+}
+
+bool AVelrathCharacter::EnterDeadState()
+{
+    if (!HasAuthority() || AbilitySystemComponent == nullptr ||
+        !AbilitySystemComponent->AbilityActorInfo.IsValid())
+    {
+        return false;
+    }
+
+    if (!AbilitySystemComponent->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead))
+    {
+        AbilitySystemComponent->SetLooseGameplayTagCount(
+            VelrathGameplayTags::State_Life_Dead,
+            1,
+            EGameplayTagReplicationState::CountToOwner);
+    }
+    AbilitySystemComponent->CancelAllAbilities();
+    RefreshLocomotionState();
+    return true;
 }
 
 bool AVelrathCharacter::AreStartupAbilitiesGranted() const
@@ -331,6 +407,12 @@ void AVelrathCharacter::RetireAbilitySystem()
     }
     bAbilitySystemRetired = true;
 
+    if (CombatStateTagChangedHandle.IsValid())
+    {
+        AbilitySystemComponent->RegisterGenericGameplayTagEvent().Remove(CombatStateTagChangedHandle);
+        CombatStateTagChangedHandle.Reset();
+    }
+
     if (bAuthoritativeAbilitySystemInitialized)
     {
         AbilitySystemComponent->CancelAllAbilities();
@@ -350,6 +432,14 @@ void AVelrathCharacter::RetireAbilitySystem()
                 *GetPathName());
         }
     }
+
+    // These persistent loose tags belong to this Character lifetime. Do not
+    // leave retired pawn state queryable after the ASC ActorInfo is cleared.
+    AbilitySystemComponent->SetLooseGameplayTagCount(
+        VelrathGameplayTags::State_Combat_Locomotion,
+        0);
+    AbilitySystemComponent->SetLooseGameplayTagCount(VelrathGameplayTags::State_Life_Dead, 0);
+    AbilitySystemComponent->SetLooseGameplayTagCount(VelrathGameplayTags::State_Life_Respawn, 0);
 
     AbilitySystemComponent->ClearActorInfo();
 }

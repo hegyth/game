@@ -5,6 +5,8 @@
 
 #include "Abilities/VELRATHGameplayTags.h"
 #include "AbilitySystemComponent.h"
+#include "Attributes/VelrathAttributeSet.h"
+#include "Combat/VelrathCombatClockSubsystem.h"
 #include "Engine/NetConnection.h"
 #include "EngineUtils.h"
 #include "Game/VelrathGameMode.h"
@@ -22,6 +24,36 @@ struct FVelrathCombatStateNetworkState : public FBasePIENetworkComponentState
 {
     AVelrathCharacter* TargetCharacter = nullptr;
 };
+
+AVelrathCharacter* ApplyStateTestDamage(UWorld& World, AVelrathCharacter* Target, int32 Amount)
+{
+    auto* Clock = World.GetSubsystem<UVelrathCombatClockSubsystem>();
+    auto Hit = MakeShared<FVelrathCombatHitBatch>();
+    Hit->ClockEpoch = Clock->GetClockEpoch(); Hit->CombatTick = Clock->GetCurrentTick()+1;
+    FVelrathCombatHitResult H;
+    H.Target.Actor = Target; H.Source.Actor = Target;
+    H.TargetCombatId = Clock->GetCombatActorId(Target);
+    Hit->Hits.Add(H);
+    FVelrathCombatDamageBatch Damage;
+    Damage.HitBatch = Hit; Damage.Results.Add({0,Amount});
+    AVelrathCharacter* Other = nullptr;
+    if (Amount == 1000 && World.GetNetMode() == NM_ListenServer)
+    {
+        for (TActorIterator<AVelrathCharacter> It(&World); It; ++It)
+            if (*It != Target && It->GetPlayerState() && It->AreDefaultAttributesInitialized())
+            { Other = *It; break; }
+        if (Other)
+        {
+            Hit->Hits[0].Source.Actor = Other;
+            FVelrathCombatHitResult Reverse;
+            Reverse.Source.Actor = Target; Reverse.Target.Actor = Other;
+            Reverse.TargetCombatId = Clock->GetCombatActorId(Other);
+            Hit->Hits.Add(Reverse); Damage.Results.Add({1,Amount});
+        }
+    }
+    Clock->ApplyDamageBatchForTest(Damage);
+    return Other;
+}
 
 AVelrathCharacter* FindStateCharacterForPlayerId(UWorld& World, const int32 PlayerId)
 {
@@ -46,6 +78,7 @@ NETWORK_TEST_CLASS(FVelrathCombatStateNetworkTest, "VELRATH.Combat.State.Network
         TestCommandBuilder,
         bInitializing};
     int32 TargetPlayerId = INDEX_NONE;
+    int32 TradePlayerId = INDEX_NONE;
 
     BEFORE_EACH()
     {
@@ -103,11 +136,24 @@ NETWORK_TEST_CLASS(FVelrathCombatStateNetworkTest, "VELRATH.Combat.State.Network
                 {
                     ASSERT_THAT(IsFalse(State.TargetCharacter->HasAuthority(),
                         TEXT("Owning-client pawn must not have authority.")));
+                    ApplyStateTestDamage(*State.World, State.TargetCharacter,115);
+                    ASSERT_THAT(IsTrue(State.TargetCharacter->GetVelrathAttributeSet()->GetHealth() == 1000.f));
                     ASSERT_THAT(IsFalse(State.TargetCharacter->EnterDeadState(),
                         TEXT("A client must not enter authoritative Dead.")));
                     ASSERT_THAT(IsFalse(State.TargetCharacter->GetAbilitySystemComponent()->
                             HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead),
                         TEXT("Rejected client mutation must not add Dead locally.")));
+                })
+            .ThenServer(TEXT("Apply exact GAS damage on listen server"),
+                [this](FVelrathCombatStateNetworkState& State)
+                {
+                    ApplyStateTestDamage(*State.World, State.TargetCharacter,115);
+                    ASSERT_THAT(IsTrue(State.TargetCharacter->GetVelrathAttributeSet()->GetHealth() == 885.f));
+                })
+            .UntilClients(TEXT("Wait for exact Health on owner and remote"),
+                [](FVelrathCombatStateNetworkState& State)
+                {
+                    return State.TargetCharacter->GetVelrathAttributeSet()->GetHealth() == 885.f;
                 })
             .ThenServer(TEXT("Apply authoritative Dead exactly once"),
                 [this](FVelrathCombatStateNetworkState& State)
@@ -116,8 +162,12 @@ NETWORK_TEST_CLASS(FVelrathCombatStateNetworkTest, "VELRATH.Combat.State.Network
                         State.TargetCharacter->GetAbilitySystemComponent();
                     ASSERT_THAT(IsTrue(State.World->GetNetMode() == NM_ListenServer,
                         TEXT("State authority CQTest must use a listen server.")));
-                    ASSERT_THAT(IsTrue(State.TargetCharacter->EnterDeadState(),
-                        TEXT("The server must enter Dead.")));
+                    auto* Other = ApplyStateTestDamage(*State.World, State.TargetCharacter,1000);
+                    ASSERT_THAT(IsNotNull(Other));
+                    TradePlayerId = Other->GetPlayerState()->GetPlayerId();
+                    ASSERT_THAT(IsTrue(Other->GetVelrathAttributeSet()->GetHealth() == 0.f));
+                    ASSERT_THAT(IsTrue(Other->GetAbilitySystemComponent()->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead)));
+                    ASSERT_THAT(IsTrue(State.TargetCharacter->GetVelrathAttributeSet()->GetHealth() == 0.f));
                     ASSERT_THAT(IsTrue(State.TargetCharacter->EnterDeadState(),
                         TEXT("Repeated server Dead entry must be idempotent.")));
                     ASSERT_THAT(AreEqual(1,
@@ -129,11 +179,15 @@ NETWORK_TEST_CLASS(FVelrathCombatStateNetworkTest, "VELRATH.Combat.State.Network
                     State.TargetCharacter->ForceNetUpdate();
                 })
             .UntilClients(TEXT("Wait for Dead on owner and remote"),
-                [](FVelrathCombatStateNetworkState& State)
+                [this](FVelrathCombatStateNetworkState& State)
                 {
                     const UAbilitySystemComponent* AbilitySystem =
                         State.TargetCharacter->GetAbilitySystemComponent();
-                    return AbilitySystem->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) &&
+                    auto* Other = FindStateCharacterForPlayerId(*State.World,TradePlayerId);
+                    return Other && Other->GetVelrathAttributeSet()->GetHealth() == 0.f &&
+                        Other->GetAbilitySystemComponent()->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) &&
+                        State.TargetCharacter->GetVelrathAttributeSet()->GetHealth() == 0.f &&
+                        AbilitySystem->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) &&
                         !AbilitySystem->HasMatchingGameplayTag(
                             VelrathGameplayTags::State_Combat_Locomotion);
                 })

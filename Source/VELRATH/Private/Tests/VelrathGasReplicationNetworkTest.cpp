@@ -199,7 +199,7 @@ NETWORK_TEST_CLASS(FVelrathGasReplicationNetworkTest, "VELRATH.GAS.Network.Repli
                 ASSERT_THAT(AreEqual(EGameplayEffectReplicationMode::Mixed, AbilitySystemComponent->ReplicationMode, TEXT("Character ASC must use Mixed replication mode.")));
                 ASSERT_THAT(IsTrue(Character->AreDefaultAttributesInitialized(), TEXT("Server must complete the initialization effect after ActorInfo.")));
                 ASSERT_THAT(IsTrue(Character->AreStartupAbilitiesGranted(), TEXT("Server must complete the production startup Ability Set.")));
-                ASSERT_THAT(AreEqual(1, Character->GetStartupAbilityHandleCount(), TEXT("Production startup data must contain exactly one Light Attack.")));
+                ASSERT_THAT(AreEqual(3, Character->GetStartupAbilityHandleCount(), TEXT("Production startup data contains Light, Heavy and Block.")));
                 ASSERT_THAT(IsNear(InitialHealth, GetHealth(State), UE_SMALL_NUMBER, TEXT("Server Health must initialize to 1000.")));
                 ASSERT_THAT(IsNear(InitialHealth, GetMaxHealth(State), UE_SMALL_NUMBER, TEXT("Server MaxHealth must initialize to 1000.")));
                 ASSERT_THAT(IsNear(InitialStamina, GetStamina(State), UE_SMALL_NUMBER, TEXT("Server Stamina must initialize to 100.")));

@@ -8,6 +8,8 @@
 #include "VelrathCharacter.generated.h"
 
 class UAbilitySystemComponent;
+class UCapsuleComponent;
+class UVelrathCombatQueryComponent;
 class UCameraComponent;
 class UInputAction;
 class UInputComponent;
@@ -23,15 +25,20 @@ class VELRATH_API AVelrathCharacter : public ACharacter, public IAbilitySystemIn
 {
     GENERATED_BODY()
 
+    uint32 CombatTransformRevision = 0;
+
 public:
     AVelrathCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
     virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+    virtual bool TeleportTo(const FVector& DestLocation, const FRotator& DestRotation, bool bIsATest = false, bool bNoCheck = false) override;
+    uint32 GetCombatTransformRevision() const { return CombatTransformRevision; }
     virtual void PawnClientRestart() override;
     virtual void PossessedBy(AController* NewController) override;
     virtual void UnPossessed() override;
     virtual void OnRep_PlayerState() override;
     virtual void Destroyed() override;
+    virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
@@ -47,6 +54,9 @@ public:
     bool GrantStartupAbilities();
     bool RemoveStartupAbilities();
     bool EnterDeadState();
+    bool IsAbilitySystemRetired() const { return bAbilitySystemRetired; }
+    UCapsuleComponent* GetCombatHurtbox() const { return CombatHurtbox; }
+    UVelrathCombatQueryComponent* GetCombatQuery() const { return CombatQuery; }
 
 #if WITH_EDITOR
     void SetStartupAbilitySet(UVelrathAbilitySet* InAbilitySet) { StartupAbilitySet = InAbilitySet; }
@@ -75,6 +85,10 @@ public:
     const UInputAction* GetEchoAction() const { return EchoAction; }
 
 private:
+    UPROPERTY(VisibleAnywhere, Category="Combat")
+    TObjectPtr<UCapsuleComponent> CombatHurtbox;
+    UPROPERTY(VisibleAnywhere, Category="Combat")
+    TObjectPtr<UVelrathCombatQueryComponent> CombatQuery;
     void ApplyDefaultMappingContext();
     void Move(const FInputActionValue& Value);
     void Look(const FInputActionValue& Value);

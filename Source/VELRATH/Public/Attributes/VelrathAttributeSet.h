@@ -13,6 +13,10 @@ class VELRATH_API UVelrathAttributeSet : public UAttributeSet
 public:
     UVelrathAttributeSet();
 
+    // Server backing precision, synchronized at GAS mutation boundaries, never from replication.
+    bool GetExactStamina(int32& CurrentUnits, int32& MaximumUnits) const;
+
+
     ATTRIBUTE_ACCESSORS_BASIC(UVelrathAttributeSet, Health)
     ATTRIBUTE_ACCESSORS_BASIC(UVelrathAttributeSet, MaxHealth)
     ATTRIBUTE_ACCESSORS_BASIC(UVelrathAttributeSet, Stamina)
@@ -50,5 +54,9 @@ protected:
     void OnRep_MaxStamina(const FGameplayAttributeData& OldMaxStamina);
 
 private:
+    int32 StaminaUnits = 0;
+    int32 MaxStaminaUnits = 0;
+    bool bStaminaExact = true;
+    bool bMaxStaminaExact = true;
     float ClampAttributeValue(const FGameplayAttribute& Attribute, float NewValue) const;
 };

@@ -4,6 +4,8 @@
 
 #include "Abilities/VelrathAbilitySet.h"
 #include "Abilities/VelrathLightAttackAbility.h"
+#include "Abilities/VelrathHeavyAttackAbility.h"
+#include "Abilities/VelrathBlockAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Attributes/VelrathAttributeSet.h"
 #include "Engine/World.h"
@@ -90,12 +92,16 @@ bool FVelrathAbilitySetContentTest::RunTest(const FString& Parameters)
         EDataValidationResult::Valid);
     TestEqual(TEXT("Shared startup asset has no validation errors"), ValidationContext.GetNumErrors(), 0u);
 
-    TestEqual(TEXT("Production startup asset contains exactly one ability"),
-        StartupAsset->GetGrantedAbilities().Num(), 1);
-    if (StartupAsset->GetGrantedAbilities().Num() == 1)
+    TestEqual(TEXT("Production startup asset contains exactly three abilities"),
+        StartupAsset->GetGrantedAbilities().Num(), 3);
+    if (StartupAsset->GetGrantedAbilities().Num() == 3)
     {
-        TestTrue(TEXT("The sole production startup ability is Light Attack"),
+        TestTrue(TEXT("The first production startup ability is Light Attack"),
             StartupAsset->GetGrantedAbilities()[0] == UVelrathLightAttackAbility::StaticClass());
+        TestTrue(TEXT("The second production startup ability is Heavy Attack"),
+            StartupAsset->GetGrantedAbilities()[1] == UVelrathHeavyAttackAbility::StaticClass());
+        TestTrue(TEXT("The third production startup ability is Block"),
+            StartupAsset->GetGrantedAbilities()[2] == UVelrathBlockAbility::StaticClass());
     }
 
     UVelrathAbilitySet* EmptyAbilitySet = MakeAbilitySet(*StartupAsset, {});

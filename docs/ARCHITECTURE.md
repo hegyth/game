@@ -162,6 +162,16 @@ Damage effects and combat results are applied only by the server. Client predict
 | Combat States | Gameplay tags and GAS activation/cancellation relationships. | A minimal replicated presentation value is allowed only if tags cannot serve the requirement. |
 | Animation Montages | Ability-controlled montage tasks and gameplay events/notifies. | AnimInstance presents movement/combat state; notifies mark windows but do not decide authority. |
 
+### Deterministic hit batches (TD-05)
+
+TD-05 is APPROVED; the normative identity, stage barriers and boundary cases are in COMBAT_SPEC section 7. CMB-009 is DONE; implementation evidence is in `docs/combat/CMB009_VERIFICATION.md`. The existing server-world Combat Clock subsystem owns the monotonic, non-reused, epoch-scoped `uint64` CombatActorId allocator/weak registry. Character registers once before combat eligibility and unregisters on retirement; replacement pawns get new IDs. IDs remain server-only. Reuse the implemented world-epoch `uint64` ActionInstanceId allocator, not a second attack counter.
+
+The same clock coordinates all-action phase advancement, shared immutable defensive/geometry capture, candidate collection, existing geometry/deduplication, snapshot resolution, numeric sorting and batch sealing, completing each tick before the next. The order key within one epoch is `(CombatTick, AttackerCombatId, ActionInstanceId, TargetCombatId)`. Equal keys are duplicate contacts; weak UObject identities remain dedup membership, never ordering. GAS retains ability lifecycle, tags and cleanup; no parallel ability framework or additional runtime component/module is required.
+
+CMB-009 splits CMB-008's per-ability callbacks at these barriers. Ordered immutable results retain valid simultaneous trades. CMB-010 now calculates damage after sealing and before external batch/step observers; future CMB-011 consumes the results before hit-caused terminal cleanup can suppress another same-tick result. CMB-009 adds no damage, Health/death mutation, defense ability or client confirmation RPC. Identity allocation and recorded input history are replay inputs; this does not promise deterministic physics across separate live sessions.
+
+CMB-010 uses the explicitly requested pure-function calculation scope: `VelrathCombatDamage::Calculate` owns approved fixed Light/Heavy arithmetic and exact rational RoundHalfUp. The server clock publishes `TSharedPtr<const FVelrathCombatDamageBatch>` through `GetLastDamageBatch()`, already available during `OnBatchSealed`. It retains the original immutable hit batch and ordered `{HitIndex, Damage}` results; contact metadata and snapshots remain in the original batch. No live ASC/Actor state is read during calculation, no effect is created/applied, and no Health/death mutation occurs. CMB-012 now seals each contact's Block outcome from shared snapshot readiness, Stamina, geometry and current defender yaw; calculation consumes that immutable outcome. Parry remains unsupported. GAS spec/context creation and application remain CMB-011. See [CMB010_VERIFICATION.md](combat/CMB010_VERIFICATION.md).
+
 ### Combat timing and scheduling (TD-01)
 
 VELRATH uses a hybrid timing model. A focused world-scoped logical combat clock advances integer combat ticks at a target rate of `60 Hz`; GAS continues to own ability lifecycle, costs, cooldowns, effects, and canonical state tags; `UCharacterMovementComponent` continues to own physical movement and its prediction/correction; animation remains presentation. The combat clock is not a second ability framework and does not place Unreal physics or Character Movement in a custom fixed-step loop.
@@ -191,6 +201,18 @@ Clock synchronization does not provide lag compensation. Historical transforms, 
 Do not introduce a general Combat Manager or parallel ability component preemptively. A focused component is allowed only for a proven shared non-GAS responsibility, such as reusable weapon trace state, and must not own ability activation, costs, cooldowns, effects, or authoritative combat state.
 
 Balance values, timings, trace dimensions, damage formulas, and Stamina numbers originate in `docs/combat/COMBAT_SPEC.md`. Any value repeated here only identifies an architecture contract and does not become a second balance authority.
+
+### Melee geometry and queries (TD-04)
+
+TD-04 is **APPROVED**; the exact spatial, temporal, collision, debug and planned test contract is in `combat/COMBAT_SPEC.md`, section 7. Use a separate root-centered, upright query-only combat capsule (`38 cm` radius, `90 cm` half-height), independent of movement collision and skeleton animation. Light/Heavy use closed sector extrusions (`240 cm / 45 degrees`, `300 cm / 35 degrees`, each +/- `90 cm` vertically), intersected against the full capsule with `0.01 cm` linear tolerance.
+
+A planned Character-owned `UVelrathCombatQueryComponent` consumes GAS action context and the existing Combat Clock. It captures authoritative Character yaw on the first Active tick, retains that heading for the action, follows Character translation, and queries instantaneous plus relative translational swept geometry between consecutive Active samples. This does not lock Character rotation. The first sample never sweeps Startup, and the excluded Active end is never sampled. Catch-up uses available transforms without substepping movement. Frozen heading permits an exact convex translational sweep rather than an animation-driven rotating weapon approximation.
+
+GAS keeps ability lifecycle/state; the clock keeps time; pure Combat geometry helpers decide intersection; server integration gathers candidates. Movement blocking stays on the movement capsule. Combat capsules are QueryOnly/Pawn, ignore all channels, generate no overlap events and are explicitly enumerated/filtered. No new collision channel is needed. World geometry is not a target or occluder in this prototype; through-wall contact within reach is an explicit limitation requiring a later design change.
+
+Shared combat geometry owns body dimensions/offset and attack height; ability definitions own range/half-angle once, copied into validated action context. Use existing action IDs, not another allocator. Plain sample records contain epoch/tick/world time, pawn lifetime identity, transforms/dimensions, revision and discontinuities; no history buffer or rewind is implemented. Debug draw is optional, server-only PIE presentation and never feeds authority. Client contact cues remain provisional.
+
+CMB-006 now provides the Character-owned combat capsule, pure geometry helpers, plain sample/action records and an authority-gated explicit-sample query/debug interface. CaptureSample reads the authoritative capsule and rejects unsupported scale/tilt. Evaluate takes an immutable caller-provided sample batch; it does not subscribe to the clock or enumerate live targets. CMB-007 still owns deduplication; CMB-008 must implement Active scheduling, first-Active heading capture, validated action snapshots and cache lifecycle. See combat/CMB006_VERIFICATION.md for validation and remaining acceptance work.
 
 ## 6. Resonance Architecture
 
@@ -373,8 +395,145 @@ These are unresolved and must not be treated as approved implementation requirem
 - What exact Convergence state machine, scoring model, and spawn rules follow from the final mode design?
 - What are the exact ability sets and input bindings for Vanguard, Reaver, and Weaver?
 - Which Echo placement constraints, active limit, lifecycle states, and relevancy rules are required?
-- Which attack types need traces, overlaps, or another standard Unreal hit-query method?
+- Which future attack types beyond the TD-04 Light/Heavy sector model need traces, overlaps, or another standard Unreal hit-query method?
 - What measured latency threshold would justify narrowly scoped server rewind?
 - Does any confirmed future feature require combat state to survive Character replacement and therefore justify reconsidering ASC ownership?
 - Which Unreal online service/subsystem will provide Steam sessions, matchmaking, and authentication?
 - What target hardware and network conditions define performance and multiplayer acceptance tests?
+
+### CMB-011 damage consumption
+
+The server combat clock consumes the immutable CMB-010 results immediately after calculation, before external sealed-batch/step observers. An epoch-local consumed-tick watermark is claimed before any GAS callback, preventing replay and reentrant double application. Existing CMB-007 reservations continue to prevent repeat action/target contacts across ticks.
+
+Each ordered result indexes its original sealed contact. A server-created Instant Gameplay Effect Spec adds the negative stored Damage to Health only; AttributeSet hooks clamp Health to [0, MaxHealth]. No damage recalculation or client damage RPC is involved. Standard GameplayEffectContext records the source pawn as instigator/causer when available and the captured source position as origin. The immutable batch remains the authority for epoch/tick/action/target identity and HitIndex; the context does not introduce a replicated hit protocol. A missing source does not suppress damage. An unavailable, retired, or unregistered target is skipped with a diagnostic and never replaced with a respawn pawn.
+
+All results are applied before zero-crossing targets enter Dead through the existing Character API. Dead entry is idempotent and cancels abilities, preserving sealed trades while clearing live timing/reservations for later ticks. Death retains the pawn ASC for replication; destruction/EndPlay performs retirement. This adds no respawn orchestration or cooldown persistence policy. Existing COND_None Health/MaxHealth replication supplies owner and remote observations.
+
+### CMB-012 Block
+
+CMB-014 documentation review (2026-12-03): [readiness and APPROVED TD-11 contract](combat/CMB014_READINESS.md) records the user-approved direct Block-to-Parry prohibition. That historical review is superseded by the architecture agreement below; implementation remains blocked by control policy/infrastructure. The proposed integration extends the existing shared snapshot and immutable sealed consequences with Parry identity/readiness, refund and Stagger intents; it retains pure Damage Calculation and server-only GAS application. The existing Parried arithmetic branch alone does not provide Parry eligibility or consequences, and the zero-damage application path needs explicit refund/control handling. At that historical review only TD-11 was approved; the agreement below updates policy status without runtime changes.
+
+`UVelrathBlockAbility` uses LocalPredicted GAS input lifetime and `WaitInputRelease`. Character dispatches the standard generic InputReleased event under the instance activation prediction key; there is no Block RPC. The server alone registers authoritative timing and determines snapshot readiness: Startup [0,3), sustained Active from 3 until release/cancel. The canonical Block tag spans startup and active, while protection additionally requires active server timing. Light/Heavy transitions preserve their authored cancel windows and NormalCancel reason. No direct Block-to-Parry transition exists; TD-11 now approves this prohibition. Separate release and eligible activation can precede one snapshot; no full vulnerable tick is guaranteed.
+
+The shared tick snapshot records readiness after all action transitions. The server resolves an inclusive horizontal +/-60-degree sector from current defender yaw toward attacker center, with 1e-9 dot-product tolerance; coincident horizontal centers do not qualify. Only sufficient-Stamina cases are in CMB-012 acceptance. Resource spending/upkeep/exhaustion remain future CMB-013 implementation; TD-06/07 are now APPROVED as specified in COMBAT_SPEC sections 7/9/10. Each immutable sealed hit stores `bBlocked`; existing pure calculation and Instant damage Gameplay Effects consume 35/54 or 115/180 without re-reading live defense. SavedMove captures Block separately from Attack for replay/combine boundaries, while server movement derives tags independently of client flags. Block uses Walk * 0.60 * backward factor and preserves Sprint intent.
+
+### Approved Stamina integration contract (2026-12-03; historical pre-implementation note)
+
+CMB-016 is TODO and unblocked: GAS-004 and CMB-001 are DONE. It owns exact tenths accounting, reusable authoritative spending hooks, LastSpendTick, regeneration and resource lifecycle; CMB-013 remains BLOCKED until CMB-016 DONE and owns Block-specific upkeep, contact aggregation and GuardBreak. Existing task scope/acceptance stayed unchanged; TD-11 was OPEN at this stage and is now APPROVED as recorded above.
+
+The existing server clock coordinates: control expiry/lifecycle -> phases/cancel/accepted action spends -> Active upkeep -> immutable shared snapshot -> resolve/sort/seal -> freeze and apply damage/resource results -> Dead then surviving GuardBreak -> regeneration -> observers. Resource operations must use these explicit barriers, not delegate ordering. Seal per-contact defense/cost and per-target aggregate resource outcomes; never re-read live Stamina to revise them. Apply each resource transaction exactly once, with lifetime/epoch/tick replay guards before callbacks; defer terminal cleanup until all batch applications finish and preserve trades.
+
+GAS remains the canonical attribute/effect interface with server Instant GE deltas. Maintain coherent deterministic integer tenths independently of replicated float roundoff: max 1000, upkeep -2, regeneration +3, Block Light/Heavy 230/360 units. Validate accepted mutations and clamps; detect unsupported writes, discard excess at maximum, and never reconstruct precision by rounding replicated floats. This is not a second independently writable resource. Last positive actual spend in N refreshes LastSpendTick; first eligible regeneration is N+45 with no spending that tick. Regeneration is last and only for live initialized pawns, so it cannot change the captured defense.
+
+Block activation requires positive Stamina; Active upkeep starts at local tick 3 before snapshot. Positive post-upkeep snapshot Stamina retains every valid Block mitigation; aggregate rounded costs commutatively and drain no more than the remainder. Equality exhausts. Upkeep exhaustion removes protection before capture and controls [N,N+36); hit exhaustion is finalized at end N, controls 36 full ticks [N+1,N+37), and loses to Dead. The server owns the GAS control effect and removes it at the exact combat-tick deadline before phases/activation; no wall-time expiry or held-Q automatic restart. Cancel/death refund nothing. Same-pawn repossession preserves accounting; retirement/epoch end clears owned tracking, and replacement starts a fresh TD-22 lifecycle without inherited delay/remainder/deadline. Never redirect retired-target transactions to a replacement. No CMB-016/013 runtime behavior is claimed implemented or verified here.
+
+### CMB-016 implemented resource integration
+
+CMB-016 is DONE; CMB-013 is unblocked TODO and has no production resource consumer yet. `UVelrathAttributeSet` keeps nonreplicated exact current/maximum tenths synchronized in authoritative `PostAttributeChange`; unsupported non-tenth values invalidate exact operations with a diagnostic until a coherent mutation arrives. Clients continue to receive normal GAS attributes and never drive accounting. The backing fields are a representation of GAS, not an independently writable resource.
+
+`UVelrathCombatClockSubsystem` owns per-pawn epoch-lifetime LastSpendTick and request replay state. `CanSpendStamina` checks availability; `TrySpendStamina(Pawn, Epoch, Tick, RequestId, RequestedUnits, ActualUnits, bAllowPartial=false)` accepts nonnegative tenths, rejects stale/client/retired/dead/uninitialized work and defaults to full payment. Partial/aggregate consumption is opt-in. Nonzero request IDs are unique per pawn/tick; each accepted identity is claimed before callbacks, including zero/failed affordability requests. Retries require a new identity. Reentrant resource application is rejected. External authoritative GAS decreases notify the same delay hook.
+
+Use `GetResourceSpendTick()` for the request tick: during permitted dispatch barriers it is the dispatched tick; between ticks it is the next emitted tick, so accepted action spending precedes that tick's snapshot/regeneration. `OnPreSnapshotSpending` runs after phases and reserves the future upkeep barrier. `OnResourceSpending` runs after sealing/damage calculation and before application/death finalization. Spending from snapshot or observer callbacks is rejected. Current CMB-016 has no Block consumer on either hook. Instant additive GE deltas bridge exact target units to GAS; regeneration runs once after `ApplyDamageBatch` completes death cleanup and before batch/step observers. Delay covers N..N+44; N+45 adds three units if live and without a new positive spend. Unregistration/epoch reset clears tracking; no timer, RPC, additional runtime module or replicated attribute is added. See [verification](combat/CMB016_VERIFICATION.md).
+
+### CMB-013 production integration (2026-12-03)
+
+CMB-013 is DONE and supersedes earlier future-consumer/TODO descriptions. Combat Clock charges Active Block upkeep before defensive capture, seals per-contact Block cost in DamageResult, aggregates one partial resource debit per target before Health callbacks, then finalizes Dead and surviving GuardBreak. CMB-016 remains the only accounting/regeneration path. GuardBreak uses a stable native Infinite GE, existing tag/cancel filter, and clock-owned expiry before phases: upkeep [N,N+36), hit [N+1,N+37). Owned handles/tracking clear on death, unregistration and epoch reset; repossession retains pawn state. Existing Started/Completed input requires fresh Q after exhaustion. No new runtime module or generic control framework. See [CMB013_VERIFICATION.md](combat/CMB013_VERIFICATION.md) for exact tests, replication evidence and limits.
+
+### CMB-014 control integration boundary (proposal, 2026-12-03)
+
+CMB-014 needs server Stagger delivery/expiry, integer DR and approved 42/120 budget handling to meet current CS 11. The inspected clock/control path implements GuardBreak, not a reusable Stagger/DR/budget ledger. Propose extracting only this prerequisite slice from CMB-017 after TD-08 and the relevant TD-09 policy are approved; leave generic control values/effects under CMB-017/TD-18. This is a proposed work split, not an approved dependency change. Refund/control consequences must be sealed and consumed even when Health damage is zero. No live cancellation/death may erase another sealed contact; terminal cleanup remains after batch consumption. See readiness for same-tick control aggregation and lifecycle proposals.
+
+
+### Parry / Stagger architecture agreement (2026-12-03; documentation only)
+
+TD-08/10 now APPROVED; normative parameters, sector boundaries and contact/refund/prepaid contract are in CS 10/11. TD-09 was OPEN at that historical agreement; its membership is now APPROVED below. Extend the existing server snapshot with Parry action identity/readiness and refund-consumed state. Seal explicit Parried outcomes and separate per-action refund/per-recipient Stagger transactions, including zero-Health-damage results; consume them idempotently through existing server GAS/resource paths. Do not let the positive-damage application filter discard Parry consequences. Reserve transaction guards before callbacks. Existing epoch identities, CMB-007 deduplication and immutable TD-05 ordering remain authoritative.
+
+Proposed minimum control foundation: clock-owned per-pawn DR events and actual/scheduled interval ledger; group same-target/tick intents; scale, RoundHalfUp, clip under approved membership; server GE/tag with owned handle and tick expiry before phases; selective GAS interruption, terminal cleanup and replacement isolation. Replicate authoritative control transitions and sparse epoch/start/end/action anchors using existing GAS/state patterns; client interpolation never owns expiry or admission. Detailed admission semantics remain proposed in readiness. No second clock, per-tick RPC, client-selected duration or generic control framework is needed. This foundation does not exist yet; CMB-014 stays BLOCKED. CMB-017-first is acyclic; TD-09 is now approved, while TD-18/operational rules still need agreement. A narrow split was proposed only; the current preferred order is full-first, with no changed task IDs/dependencies.
+
+
+### CMB-017 preparation: approved membership and proposed delivery contract (2026-12-03)
+
+TD-09 APPROVED variant B: only Stagger consumes 42/120; GuardBreak keeps its independent full 36-tick deadline. TD-18 and detailed Stagger operational policies remain OPEN. Full CMB-017-first is the preferred authorized order; no task split or new dependency is enacted. See [CMB017_READINESS](combat/CMB017_READINESS.md) for the consolidated proposal and acceptance matrix.
+
+Proposed ownership stays narrow: existing Combat Clock owns per-pawn/epoch DR history, actual/scheduled Stagger interval union and deterministic admission; server ASC owns control GE handles/tags and selective interruption. Retain the current native GuardBreak lifecycle independently. Cleanup removes only its owned effect; neither Stagger expiry nor overlapping control can restore action eligibility while GuardBreak/other control/life blockers remain. Finalize Dead before surviving controls after all sealed consequences. Replicated tags communicate blocking to owner and remote; sparse authoritative control anchors carry identity, revision and start/end when required for presentation. Do not rely on remote visibility of full GameplayEffect specs in Mixed ASC mode; clients never run authoritative DR/budget. No new state-machine framework, clock, per-tick replication or generic combat RPC is proposed.
+
+CMB-017 tests can submit authoritative control intents without Parry. Future Parry seals attacker Stagger intents independently of zero Health damage, then uses the same server admission path; rejected/clipped control cannot erase hit outcome/refund. CMB-014 still owns Parry readiness, sector, action/refund cardinality and its integration tests. Proposed precise admission/lifecycle and TD-18 values require separate confirmation before implementation.
+
+
+CMB-017 final decision proposal (2026-12-03; OPEN): [readiness](combat/CMB017_READINESS.md#final-recommended-admission-and-budget-algorithm-open) specifies one recipient/tick group decision, maximum-base selection, stable identity/replay guards, exact event-window endpoints and union-based all-window prefix admission. Keep event history distinct from occupied-tick history and preserve suppressed transaction identities; d>0 alone does not mean added control. Proposed independent GuardBreak overlap attribution preserves both owned effect deadlines. Detailed death cleanup distinguishes actual elapsed ticks from cancelled reservations without rewriting immutable hit results. These operational policies and TD-18 profiles remain proposals; no new runtime API or implemented capability is claimed.
+
+
+### Current CMB-017 integration decision (2026-12-03)
+
+This supersedes historical OPEN admission/overlap/value proposals above. The user confirmed the four numeric profiles and Stagger grouping, admitted-extension-only history, exact S-120<E<S window, DR/rounding/budget order, all-window longest-prefix union admission including future reservations, and independent Stagger calendar during GuardBreak. See [current readiness](combat/CMB017_READINESS.md#current-decision-record-2026-12-03-supersedes-historical-proposals-below) and CS11. TD-06 GuardBreak36 and TD-09 Stagger-only42/120 remain unchanged; sealed results and successful Parry refunds survive control suppression.
+
+Implementation ownership is fixed: existing server Combat Clock owns tick intents, event/occupancy ledgers and post-seal/death finalization (hit-caused S=N+1); Character-owned ASC owns selective interruption and individual control GE handles/tags. Expiry is before phases. Dead removes owned living effects/future reservations while elapsed history survives until aging or retirement; replacement is fresh, same-pawn ActorInfo refresh/repossession preserves history/deadlines. No new state machine, clock or cleanse mechanic. Generic effects cannot overwrite GuardBreak's tag/deadline.
+
+CharacterMovement remains sole physical movement/prediction/correction owner. Combat catch-up does not substep physical movement: deterministic tick lifetime is not a guarantee of150 cm under hitches/collision. Mixed GAS tags plus sparse identity/revision/start/end/removal anchors provide presentation; relevance/join restores current state, stale data cannot resurrect effects, client timing never decides gameplay. No per-tick control RPC or client-authored final displacement.
+
+TD-18 is now APPROVED under the current user instruction; the final normative effect semantics are in CS11 and current readiness. F1/S1/K1/K2 are closed. Flinch uses an independent max-end6-tick action-control GE with movement retained and GuardBreak > Stagger > Flinch restriction priority. Slow uses independent source-instance deadlines, max-end60-tick generic refresh, and one minimum active multiplier after unchanged TD-03 factors; Rift field ownership/magnitude remain unchanged.
+
+Knockback uses the fixed snapshot horizontal source-to-recipient direction and lowest valid TD-05 contact key per recipient/tick. Active Knockback rejects later requests without extension/queue. No new action lock; Flinch/Stagger/GuardBreak do not cancel travel or lose their own restrictions. Use swept CharacterMovement-supported horizontal override, nominal750 cm/s and at most150 cm over the12-tick clock lifetime; stop on a horizontal blocking obstacle without slide/step-through, preserve vertical/floor handling. Dead/retirement end travel; ordinary action cancellation does not. Owned cleanup removes forced horizontal residual velocity without changing vertical velocity. Repossession never reapplies movement; replacement inherits none.
+
+Use the existing CharacterMovement Root Motion Source and saved-move correction path, including authoritative source identity/removal, accumulated travel and replay-safe transitions. Do not treat sparse presentation anchors as physical movement replication, or use direct Actor transforms/per-combat-tick movement RPCs. The clock authorizes lifetime; movement updates integrate travel, with no catch-up lump displacement and no wall-time source expiry overriding the combat deadline. Slow/TD-03 affect voluntary speed, not forced Knockback speed. Stop-on-obstacle and clock expiry require project integration; they are not guaranteed by default Root Motion Source behavior. Prevent saved-move combining across modifier/source transitions and preserve canonical server validation.
+
+Compatibility evidence: installed UE5.7.4 Build.version; CharacterMovementComponent.h ApplyRootMotionSource/RemoveRootMotionSourceByID, FSavedMove_Character::SavedRootMotion; RootMotionSource.h Override/IgnoreZAccumulate/finish-velocity settings; current Velrath movement SavedMove replay for Sprint/Attack/Block. Epic's [networked movement documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/understanding-networked-movement-in-the-character-movement-component-for-unreal-engine) describes the source-based replication path. This is a supported architecture choice, not proof of implemented Knockback or network correctness. CMB-017 must test collision/expiry, cap, hitch/backlog, source removal, Slow fallback/replay and actual owner/remote correction after implementation.
+
+Future CMB-015/TD-13 owns Dodge-versus-control delivery eligibility and forced-motion priority before production Dodge is granted; approved timing/invulnerability/cancel windows remain unchanged. CMB-017 consumes valid authoritative intents and does not implement Dodge. That future integration is not a mandatory current blocker. CMB-017 is TODO, unblocked and unimplemented; CMB-014 remains BLOCKED pending implemented/verified Stagger infrastructure. Full-first order, dependencies and scopes are retained; no implementation or DONE is claimed.
+
+
+### Knockback implementation checkpoint (2026-12-04)
+
+Combat Clock now accepts Effect.Knockback intents through its existing authority/open-tick guard.
+Finalization uses centers from the shared originating-tick geometry snapshot and stable
+source CombatActorId/action ordering per recipient. Invalid horizontal offsets are rejected;
+first valid winner is consumed, active requests do not refresh. A clock-owned entry expires
+at N+13 (S=N+1). Death/retirement use existing idempotent control cleanup.
+
+CharacterMovement applies a ConstantForce override RMS at750 cm/s with IgnoreZAccumulate,
+clock-owned expiry and a150-cm swept horizontal travel cap. StepUp is disabled during the
+source; a blocking opposing horizontal normal suppresses further horizontal movement in
+that movement update. OnMovementUpdated removes a blocked/exhausted source; cleanup zeros
+horizontal residual velocity and retains Z. No combat-step displacement or impulse is used.
+
+This is a partial server prototype, not complete TD-18 acceptance. Source identity/travel cap
+and collision state are local fields and are not yet integrated with owner saved-move replay
+or authoritative source-removal reconciliation. Standard engine RMS correction alone does
+not prove those fields reconcile. Real wall/floor/catch-up trajectories, network convergence,
+collision cleanup of the clock entry, and owner/remote behavior remain unverified. Do not
+claim production-ready Knockback or full CMB-017 completion from this checkpoint.
+
+
+### Knockback CMC reconciliation (2026-12-04; supersedes prototype checkpoint)
+
+FVelrathKnockbackSource extends UE ConstantForce without replacing CharacterMovement prediction.
+Each admitted source has a server-generated ApplicationId; Matches checks this identity as well as
+ConstantForce parameters. Clone/NetSerialize/MatchesAndHasSameState/UpdateStateFrom carry physical
+travel and blocking state with SavedRootMotion. Movement resolves active/pending sources by type,
+excluding MarkedForRemoval, rather than retaining a component-local RMS ID/counter. Source moves
+cannot combine. Direction,750cm/s,150cm cap and clock deadline remain unchanged.
+
+UE5.7.4 ClientAdjustRootMotionSourcePosition converts server IDs against the acknowledged local
+SavedRootMotion and then CullInvalidSources removes unmatched sources. A server-only Apply is
+therefore insufficient. Two sparse reliable component Client RPCs confirm source creation and
+removal on the owning autonomous proxy, using the same ApplicationId/force. They do not accept
+client gameplay requests or integrate movement. Subsequent state/ID matching and replay use CMC;
+simulated proxies retain standard movement replication. No per-tick combat RPC was introduced.
+
+Physical collision/cap termination removes the source, clears horizontal residual velocity, and
+notifies Combat Clock to remove only its Knockback ownership entry immediately. Other living
+controls/GuardBreak remain independent. Owner removal matches ApplicationId to avoid stopping a
+later application. Dead/retirement/clock expiry continue through owned cleanup.
+
+Real listen-server/two-client CQTests now check owner source observation, final source removal,
+free/wall/moving-owner coordinates, existing10cm final position tolerance and ordinary movement
+recovery. These tests run without injected latency/loss and use gravity-free falling fixtures;
+they do not prove floor/slope/moving-base or adversarial network acceptance. Full evidence and
+remaining FAIL criteria: combat/CMB017_VERIFICATION.md. CMB-017 remains IN PROGRESS.
+
+
+### CMB-017 Slow membership integration (2026-12-04)
+
+The existing Clock-owned Slow entries now store individual multipliers. Recompute the minimum after installation, membership removal and expiry; default1.0. Generic remains0.70/60 with max-end refresh. QueueRiftSlowIntent records0.75 and an absolute producer-owned membership end through the same authoritative tick-intent path. EndTick=Tick+1 removes only that Rift membership after sealing. Epoch/source lifetime/application identity remains stable, and an active identity cannot change profiles. No Rift/Echo ability or field is implemented here. Existing CMC canonical multiplier replication and SavedMove replay apply the chosen multiplier once after TD-03 modifiers. No new movement RPC is added.
+
+Stagger intents retain default base18; a server producer can supply base1..120. Sealed same-target/tick grouping chooses maximum base before exactly one ledger admission, preserving approved DR and rolling occupancy rules. Client producers remain rejected. See CMB017_VERIFICATION for runtime/network evidence and remaining Knockback gates.

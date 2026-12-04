@@ -1,0 +1,82 @@
+ M Content/Abilities/DA_VelrathSharedStartup.uasset
+ M Source/VELRATH/Private/Abilities/VELRATHGameplayTags.cpp
+ M Source/VELRATH/Private/Abilities/VelrathCombatGameplayAbility.cpp
+ M Source/VELRATH/Private/Abilities/VelrathLightAttackAbility.cpp
+ M Source/VELRATH/Private/Attributes/VelrathAttributeSet.cpp
+ M Source/VELRATH/Private/Combat/VelrathCombatClockSubsystem.cpp
+ M Source/VELRATH/Private/Player/VelrathCharacter.cpp
+ M Source/VELRATH/Private/Player/VelrathCharacterMovementComponent.cpp
+ M Source/VELRATH/Private/Tests/VelrathAbilitySetTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathCombatStateNetworkTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathGasReplicationNetworkTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathInputTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathLightAttackTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathMovementReplicationNetworkTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathTestGameplayAbilities.cpp
+ M Source/VELRATH/Private/Tests/VelrathTestGameplayAbilities.h
+ M Source/VELRATH/Public/Abilities/VELRATHGameplayTags.h
+ M Source/VELRATH/Public/Abilities/VelrathCombatGameplayAbility.h
+ M Source/VELRATH/Public/Attributes/VelrathAttributeSet.h
+ M Source/VELRATH/Public/Combat/VelrathCombatClockSubsystem.h
+ M Source/VELRATH/Public/Player/VelrathCharacter.h
+ M Source/VELRATH/Public/Player/VelrathCharacterMovementComponent.h
+ M docs/ARCHITECTURE.md
+ M docs/TASKS.md
+ M docs/combat/COMBAT_SPEC.md
+?? Scripts/ConfigureBlock.py
+?? Scripts/ConfigureHeavyAttack.py
+?? Source/VELRATH/Private/Abilities/VelrathBlockAbility.cpp
+?? Source/VELRATH/Private/Abilities/VelrathControlEffect.cpp
+?? Source/VELRATH/Private/Abilities/VelrathGuardBreakEffect.cpp
+?? Source/VELRATH/Private/Abilities/VelrathHeavyAttackAbility.cpp
+?? Source/VELRATH/Private/Combat/VelrathCombatDamage.cpp
+?? Source/VELRATH/Private/Combat/VelrathCombatGeometry.cpp
+?? Source/VELRATH/Private/Combat/VelrathCombatQueryComponent.cpp
+?? Source/VELRATH/Private/Tests/VelrathActiveQueriesTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathBlockNetworkTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathBlockTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathCombatGeometryTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathCrowdControlNetworkTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathCrowdControlTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathDamageApplicationTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathDamageTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathHeavyAttackNetworkTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathHeavyAttackTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathHitBatchTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathHitDeduplicationTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathStaminaNetworkTest.cpp
+?? Source/VELRATH/Private/Tests/VelrathStaminaTest.cpp
+?? Source/VELRATH/Public/Abilities/VelrathBlockAbility.h
+?? Source/VELRATH/Public/Abilities/VelrathControlEffect.h
+?? Source/VELRATH/Public/Abilities/VelrathGuardBreakEffect.h
+?? Source/VELRATH/Public/Abilities/VelrathHeavyAttackAbility.h
+?? Source/VELRATH/Public/Combat/VelrathCombatDamage.h
+?? Source/VELRATH/Public/Combat/VelrathCombatGeometry.h
+?? Source/VELRATH/Public/Combat/VelrathCombatHitBatch.h
+?? Source/VELRATH/Public/Combat/VelrathCombatQueryComponent.h
+?? Source/VELRATH/Public/Combat/VelrathStaggerLedger.h
+?? Source/VELRATH/Public/Player/VelrathKnockbackSource.h
+?? cmb017-acceptance-build.log
+?? cmb017-acceptance-focused.log
+?? cmb017-acceptance-overlap.log
+?? cmb017-acceptance-status.log
+?? cmb017-acceptance-suite.log
+?? cmb017-build-final.log
+?? cmb017-build.log
+?? cmb017-focused.log
+?? cmb017-network-build.log
+?? cmb017-network-focused.log
+?? cmb017-network-suite.log
+?? cmb017-suite.log
+?? docs/combat/CMB006_VERIFICATION.md
+?? docs/combat/CMB007_VERIFICATION.md
+?? docs/combat/CMB008_VERIFICATION.md
+?? docs/combat/CMB009_VERIFICATION.md
+?? docs/combat/CMB010_VERIFICATION.md
+?? docs/combat/CMB012_VERIFICATION.md
+?? docs/combat/CMB013_READINESS.md
+?? docs/combat/CMB013_VERIFICATION.md
+?? docs/combat/CMB014_READINESS.md
+?? docs/combat/CMB016_VERIFICATION.md
+?? docs/combat/CMB017_READINESS.md
+?? docs/combat/CMB017_VERIFICATION.md

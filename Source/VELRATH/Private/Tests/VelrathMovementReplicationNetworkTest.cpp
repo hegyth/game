@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "CQTest.h"
+#include "Components/CapsuleComponent.h"
+#include "Combat/VelrathCombatQueryComponent.h"
 #include "Components/PIENetworkComponent.h"
 
 #include "EnhancedInputSubsystems.h"
@@ -55,6 +57,20 @@ AVelrathCharacter* FindMovementCharacterForPlayerId(UWorld& World, const int32 P
         const APlayerState* PlayerState = Character->GetPlayerState();
         if (IsValid(Character) && PlayerState != nullptr && PlayerState->GetPlayerId() == PlayerId)
         {
+            const UCapsuleComponent* Hurt = Character->GetCombatHurtbox();
+            if (!Hurt || Hurt == Character->GetCapsuleComponent() ||
+                Hurt->GetCollisionEnabled() != ECollisionEnabled::QueryOnly ||
+                Hurt->GetGenerateOverlapEvents() ||
+                !Hurt->GetComponentLocation().Equals(Character->GetActorLocation(),0.01) ||
+                Hurt->GetUnscaledCapsuleRadius()!=38.f || Hurt->GetUnscaledCapsuleHalfHeight()!=90.f)
+            {
+                return nullptr; // Network setup/respawn waits fail if geometry is invalid.
+            }
+            TArray<FVelrathGeometryResult> Results;
+            VelrathCombatGeometry::FActionGeometry Action;
+            Action.Shape = {240,45};
+            const bool Accepted = Character->GetCombatQuery()->Evaluate(Action,{}, {}, {},Results);
+            if (Accepted != Character->HasAuthority()) return nullptr;
             return Character;
         }
     }

@@ -1,4 +1,6 @@
 #include "Player/VelrathCharacter.h"
+#include "Combat/VelrathCombatQueryComponent.h"
+#include "Combat/VelrathCombatClockSubsystem.h"
 
 #include "Player/VelrathCharacterMovementComponent.h"
 
@@ -28,6 +30,16 @@ AVelrathCharacter::AVelrathCharacter(const FObjectInitializer& ObjectInitializer
     bReplicates = true;
 
     GetCapsuleComponent()->InitCapsuleSize(38.0f, 90.0f);
+
+    CombatHurtbox = CreateDefaultSubobject<UCapsuleComponent>(TEXT("CombatHurtbox"));
+    CombatHurtbox->SetupAttachment(RootComponent);
+    CombatHurtbox->InitCapsuleSize(VelrathCombatGeometry::Radius, VelrathCombatGeometry::HalfHeight);
+    CombatHurtbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    CombatHurtbox->SetCollisionObjectType(ECC_Pawn);
+    CombatHurtbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+    CombatHurtbox->SetGenerateOverlapEvents(false);
+    CombatHurtbox->SetCanEverAffectNavigation(false);
+    CombatQuery = CreateDefaultSubobject<UVelrathCombatQueryComponent>(TEXT("CombatQuery"));
 
     UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
     MovementComponent->MaxWalkSpeed = WalkSpeed;
@@ -222,6 +234,14 @@ void AVelrathCharacter::RouteAbilityInput(const FGameplayTag InputTag, const boo
         else
         {
             AbilitySystemComponent->AbilitySpecInputReleased(AbilitySpec);
+            if (AbilitySpec.IsActive())
+            {
+                const auto* Instance = AbilitySpec.GetPrimaryInstance();
+                const auto Key = Instance ? Instance->GetCurrentActivationInfo().GetActivationPredictionKey()
+                    : FPredictionKey();
+                AbilitySystemComponent->InvokeReplicatedEvent(
+                    EAbilityGenericReplicatedEvent::InputReleased, AbilitySpec.Handle, Key);
+            }
         }
     }
 }
@@ -250,6 +270,13 @@ void AVelrathCharacter::OnRep_PlayerState()
 {
     Super::OnRep_PlayerState();
     InitializeAbilityActorInfo();
+}
+
+void AVelrathCharacter::BeginPlay()
+{
+    Super::BeginPlay();
+    if (HasAuthority())
+        if (auto* Clock = GetWorld()->GetSubsystem<UVelrathCombatClockSubsystem>()) Clock->RegisterCombatActor(this);
 }
 
 void AVelrathCharacter::Destroyed()
@@ -327,7 +354,7 @@ void AVelrathCharacter::RefreshLocomotionState()
 
 bool AVelrathCharacter::EnterDeadState()
 {
-    if (!HasAuthority() || AbilitySystemComponent == nullptr ||
+    if (!HasAuthority() || bAbilitySystemRetired || AbilitySystemComponent == nullptr ||
         !AbilitySystemComponent->AbilityActorInfo.IsValid())
     {
         return false;
@@ -339,6 +366,10 @@ bool AVelrathCharacter::EnterDeadState()
             VelrathGameplayTags::State_Life_Dead,
             1,
             EGameplayTagReplicationState::CountToOwner);
+    }
+    else
+    {
+        return true;
     }
     AbilitySystemComponent->CancelAllAbilities();
     RefreshLocomotionState();
@@ -452,6 +483,7 @@ void AVelrathCharacter::RetireAbilitySystem()
         return;
     }
     bAbilitySystemRetired = true;
+    if (auto* Clock = GetWorld()->GetSubsystem<UVelrathCombatClockSubsystem>()) Clock->UnregisterCombatActor(this);
 
     if (CombatStateTagChangedHandle.IsValid())
     {
@@ -566,3 +598,11 @@ void AVelrathCharacter::InitializeDefaultAttributes()
     bDefaultAttributesInitialized = true;
 }
 
+
+
+bool AVelrathCharacter::TeleportTo(const FVector& DestLocation, const FRotator& DestRotation, bool bIsATest, bool bNoCheck)
+{
+    const bool bMoved = Super::TeleportTo(DestLocation, DestRotation, bIsATest, bNoCheck);
+    if (bMoved && !bIsATest) ++CombatTransformRevision;
+    return bMoved;
+}

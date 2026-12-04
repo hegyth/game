@@ -4,10 +4,11 @@
 
 UVelrathLightAttackAbility::UVelrathLightAttackAbility()
 {
+    AttackShape = {240.0, 45.0};
     InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
     NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 
-    ConfigureCombatState(VelrathGameplayTags::State_Combat_LightAttack, true, true);
+    ConfigureCombatState(VelrathGameplayTags::State_Combat_LightAttack, true, true, true);
 
     FGameplayTagContainer AssetTags = GetAssetTags();
     AssetTags.AddTag(VelrathGameplayTags::Ability_Attack_Light);

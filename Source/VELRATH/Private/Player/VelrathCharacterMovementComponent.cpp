@@ -2,6 +2,9 @@
 
 #include "Abilities/VELRATHGameplayTags.h"
 #include "AbilitySystemComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "Player/VelrathKnockbackSource.h"
+#include "Combat/VelrathCombatClockSubsystem.h"
 #include "Player/VelrathCharacter.h"
 
 class FSavedMove_Velrath final : public FSavedMove_Character
@@ -9,12 +12,16 @@ class FSavedMove_Velrath final : public FSavedMove_Character
 public:
     using Super = FSavedMove_Character;
 
+    float SavedSlow = 1.f;
+    bool bSavedBlockMovement = false;
     uint8 bSavedWantsToSprint : 1;
     uint8 bSavedAttackMovementActive : 1;
 
     virtual void Clear() override
     {
         Super::Clear();
+        SavedSlow = 1.f;
+        bSavedBlockMovement = false;
         bSavedWantsToSprint = false;
         bSavedAttackMovementActive = false;
     }
@@ -32,7 +39,8 @@ public:
     virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override
     {
         const FSavedMove_Velrath* NewVelrathMove = static_cast<const FSavedMove_Velrath*>(NewMove.Get());
-        if (bSavedWantsToSprint != NewVelrathMove->bSavedWantsToSprint ||
+        if (SavedSlow != NewVelrathMove->SavedSlow || bSavedBlockMovement != NewVelrathMove->bSavedBlockMovement ||
+            bSavedWantsToSprint != NewVelrathMove->bSavedWantsToSprint ||
             bSavedAttackMovementActive != NewVelrathMove->bSavedAttackMovementActive)
         {
             return false;
@@ -48,6 +56,7 @@ public:
         FNetworkPredictionData_Client_Character& ClientData) override
     {
         Super::SetMoveFor(Character, InDeltaTime, NewAcceleration, ClientData);
+        bForceNoCombine |= Character->GetCharacterMovement()->HasRootMotionSources();
 
         UVelrathCharacterMovementComponent* MovementComponent =
             Cast<UVelrathCharacterMovementComponent>(Character->GetCharacterMovement());
@@ -59,6 +68,12 @@ public:
             // Keep live autonomous prediction on the canonical replicated GAS
             // state while preserving the per-move snapshot for later replay.
             MovementComponent->SetSavedMoveAttackState(bSavedAttackMovementActive);
+            bSavedBlockMovement = MovementComponent->IsCanonicalBlockMovementActive();
+            SavedSlow = MovementComponent->GetSlowMultiplier();
+            MovementComponent->SavedSlowMultiplier = SavedSlow;
+            MovementComponent->bHasSavedSlowState = true;
+            MovementComponent->bHasSavedBlockState = true;
+            MovementComponent->bSavedBlockState = bSavedBlockMovement;
         }
     }
 
@@ -72,6 +87,10 @@ public:
         {
             MovementComponent->SetWantsToSprint(bSavedWantsToSprint);
             MovementComponent->SetSavedMoveAttackState(bSavedAttackMovementActive);
+            MovementComponent->SavedSlowMultiplier = SavedSlow;
+            MovementComponent->bHasSavedSlowState = true;
+            MovementComponent->bHasSavedBlockState = true;
+            MovementComponent->bSavedBlockState = bSavedBlockMovement;
         }
     }
 };
@@ -101,6 +120,7 @@ UVelrathCharacterMovementComponent::UVelrathCharacterMovementComponent(const FOb
     , bHasSavedMoveAttackState(false)
     , bSavedMoveAttackState(false)
 {
+    SetIsReplicatedByDefault(true);
 }
 
 void UVelrathCharacterMovementComponent::SetWantsToSprint(const bool bNewWantsToSprint)
@@ -118,17 +138,20 @@ float UVelrathCharacterMovementComponent::GetMaxSpeed() const
         return Super::GetMaxSpeed();
     }
 
+    const float Slow = VelrathCharacter->GetLocalRole() == ROLE_AutonomousProxy && bHasSavedSlowState ? SavedSlowMultiplier : SlowMultiplier;
+    if (IsBlockMovementActive()) return CalculateBlockMaxSpeed(IsMovingBackwardForSpeed()) * Slow;
+
     if (IsAttackMovementActive())
     {
-        return CalculateAttackMaxSpeed(IsMovingBackwardForSpeed());
+        return CalculateAttackMaxSpeed(IsMovingBackwardForSpeed()) * Slow;
     }
 
     if (bWantsToSprint)
     {
-        return VelrathCharacter->GetSprintSpeed();
+        return VelrathCharacter->GetSprintSpeed() * Slow;
     }
 
-    return Super::GetMaxSpeed();
+    return Super::GetMaxSpeed() * Slow;
 }
 
 float UVelrathCharacterMovementComponent::CalculateAttackMaxSpeed(
@@ -178,8 +201,9 @@ bool UVelrathCharacterMovementComponent::IsCanonicalAttackMovementActive() const
     const UAbilitySystemComponent* AbilitySystem = VelrathCharacter != nullptr
         ? VelrathCharacter->GetAbilitySystemComponent()
         : nullptr;
-    return AbilitySystem != nullptr && AbilitySystem->HasMatchingGameplayTag(
-        VelrathGameplayTags::State_Combat_LightAttack);
+    return AbilitySystem != nullptr &&
+        (AbilitySystem->HasMatchingGameplayTag(VelrathGameplayTags::State_Combat_LightAttack) ||
+         AbilitySystem->HasMatchingGameplayTag(VelrathGameplayTags::State_Combat_HeavyAttack));
 }
 
 bool UVelrathCharacterMovementComponent::IsMovingBackwardForSpeed() const
@@ -216,4 +240,140 @@ FNetworkPredictionData_Client* UVelrathCharacterMovementComponent::GetPrediction
     }
 
     return ClientPredictionData;
+}
+
+bool UVelrathCharacterMovementComponent::IsCanonicalBlockMovementActive() const
+{
+    const auto* Character = Cast<AVelrathCharacter>(GetOwner());
+    const auto* ASC = Character ? Character->GetAbilitySystemComponent() : nullptr;
+    return ASC && ASC->HasMatchingGameplayTag(VelrathGameplayTags::State_Combat_Block);
+}
+bool UVelrathCharacterMovementComponent::IsBlockMovementActive() const
+{
+    return CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy && bHasSavedBlockState
+        ? bSavedBlockState : IsCanonicalBlockMovementActive();
+}
+float UVelrathCharacterMovementComponent::CalculateBlockMaxSpeed(bool bMovingBackward) const
+{
+    const auto* Character = Cast<AVelrathCharacter>(GetOwner());
+    return Character ? Character->GetWalkSpeed() * Character->GetBlockMovementMultiplier() *
+        (bMovingBackward ? Character->GetBackwardMovementMultiplier() : 1.f) : Super::GetMaxSpeed();
+}
+
+void UVelrathCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(UVelrathCharacterMovementComponent, SlowMultiplier);
+}
+
+void UVelrathCharacterMovementComponent::SetAuthoritativeSlowMultiplier(float Multiplier)
+{
+    if (GetOwner() && GetOwner()->HasAuthority() && FMath::IsFinite(Multiplier) && Multiplier > 0.f && Multiplier <= 1.f)
+        SlowMultiplier = Multiplier;
+}
+
+
+bool UVelrathCharacterMovementComponent::StartAuthoritativeKnockback(const FVector& Direction)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || IsKnockbackActive() || Direction.ContainsNaN() ||
+        Direction.SizeSquared2D() <= UE_SMALL_NUMBER) return false;
+    auto Source = MakeShared<FVelrathKnockbackSource>();
+    Source->ApplicationId = FGuid::NewGuid();
+    Source->InstanceName = TEXT("VelrathKnockback");
+    Source->Priority = 1000;
+    Source->AccumulateMode = ERootMotionAccumulateMode::Override;
+    Source->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+    Source->Force = Direction.GetSafeNormal2D() * 750.f;
+    // Logical clock owns expiry; movement never replays missed combat steps.
+    Source->Duration = -1.f;
+    ApplyRootMotionSource(Source);
+    ClientConfirmKnockback(Source->ApplicationId, Source->Force);
+    return IsKnockbackActive();
+}
+
+void UVelrathCharacterMovementComponent::StopAuthoritativeKnockback()
+{
+    if (!IsKnockbackActive()) return;
+    const auto Source = GetKnockbackSource();
+    if (GetOwner()->HasAuthority()) ClientEndKnockback(Source->ApplicationId);
+    RemoveRootMotionSourceByID(Source->LocalID);
+    Velocity.X = Velocity.Y = 0;
+}
+
+bool UVelrathCharacterMovementComponent::MoveUpdatedComponentImpl(const FVector& Delta,
+    const FQuat& Rotation, bool bSweep, FHitResult* OutHit, ETeleportType Teleport)
+{
+    if (!IsKnockbackActive()) return Super::MoveUpdatedComponentImpl(Delta, Rotation, bSweep, OutHit, Teleport);
+    const auto Source = GetKnockbackSource();
+    FVector Limited = Delta;
+    const double Distance = Delta.Size2D();
+    const double Allowed = Source->bBlocked ? 0. : FMath::Max(0., 150. - Source->Travel);
+    if (Distance > Allowed && Distance > 0) { Limited.X *= Allowed / Distance; Limited.Y *= Allowed / Distance; }
+    const FVector Before = UpdatedComponent->GetComponentLocation();
+    FHitResult Hit;
+    const bool Result = Super::MoveUpdatedComponentImpl(Limited, Rotation, true, &Hit, Teleport);
+    Source->Travel += FVector::Dist2D(Before, UpdatedComponent->GetComponentLocation());
+    if (Hit.IsValidBlockingHit() && FVector::DotProduct(Hit.Normal.GetSafeNormal2D(), Source->Force.GetSafeNormal2D()) < -UE_SMALL_NUMBER)
+        Source->bBlocked = true;
+    if (OutHit) *OutHit = Hit;
+    return Result;
+}
+
+void UVelrathCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+    Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+    const auto Source = GetKnockbackSource();
+    if (Source && (Source->bBlocked || Source->Travel >= 150. - UE_SMALL_NUMBER))
+    {
+        StopAuthoritativeKnockback();
+        if (GetOwner()->HasAuthority())
+            if (auto* Clock = GetWorld()->GetSubsystem<UVelrathCombatClockSubsystem>())
+                Clock->NotifyKnockbackTerminated(Cast<AVelrathCharacter>(GetOwner()));
+    }
+}
+
+bool UVelrathCharacterMovementComponent::StepUp(const FVector& GravDir, const FVector& Delta,
+    const FHitResult& Hit, FStepDownResult* OutStepDownResult)
+{
+    if (IsKnockbackActive()) return false;
+    return Super::StepUp(GravDir, Delta, Hit, OutStepDownResult);
+}
+
+TSharedPtr<FVelrathKnockbackSource> UVelrathCharacterMovementComponent::GetKnockbackSource() const
+{
+    for (const auto* Sources : { &CurrentRootMotion.RootMotionSources, &CurrentRootMotion.PendingAddRootMotionSources })
+        for (const auto& Source : *Sources)
+            if (Source && Source->GetScriptStruct() == FVelrathKnockbackSource::StaticStruct() &&
+                !Source->Status.HasFlag(ERootMotionSourceStatusFlags::MarkedForRemoval))
+                return StaticCastSharedPtr<FVelrathKnockbackSource>(Source);
+    return nullptr;
+}
+bool UVelrathCharacterMovementComponent::IsKnockbackActive() const
+{
+    return GetKnockbackSource().IsValid();
+}
+
+void UVelrathCharacterMovementComponent::ClientConfirmKnockback_Implementation(FGuid ApplicationId, FVector Force)
+{
+    if (!CharacterOwner || CharacterOwner->GetLocalRole() != ROLE_AutonomousProxy) return;
+    if (const auto Existing = GetKnockbackSource())
+    {
+        if (Existing->ApplicationId == ApplicationId) return;
+        RemoveRootMotionSourceByID(Existing->LocalID);
+    }
+    auto Source = MakeShared<FVelrathKnockbackSource>();
+    Source->ApplicationId = ApplicationId;
+    Source->InstanceName = TEXT("VelrathKnockback");
+    Source->Priority = 1000;
+    Source->AccumulateMode = ERootMotionAccumulateMode::Override;
+    Source->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+    Source->Force = Force;
+    Source->Duration = -1.f;
+    ApplyRootMotionSource(Source);
+}
+void UVelrathCharacterMovementComponent::ClientEndKnockback_Implementation(FGuid ApplicationId)
+{
+    if (!CharacterOwner || CharacterOwner->GetLocalRole() != ROLE_AutonomousProxy) return;
+    const auto Source = GetKnockbackSource();
+    if (Source && Source->ApplicationId == ApplicationId) StopAuthoritativeKnockback();
 }

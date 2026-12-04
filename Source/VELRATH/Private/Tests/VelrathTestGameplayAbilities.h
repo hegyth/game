@@ -145,3 +145,20 @@ public:
     }
     void AdvanceTimingForTest(uint64 TickIndex) { ProcessCombatTickForTest(TickIndex); }
 };
+
+UCLASS(NotBlueprintable)
+class UVelrathTimedBlockTestAbility final : public UVelrathCombatStateTestAbility
+{
+    GENERATED_BODY()
+public:
+    UVelrathTimedBlockTestAbility();
+    bool BeginTimingForTest(uint64 Tick, uint64 Id) { return StartCombatTimingForTest(Tick, Id); }
+};
+
+UCLASS(NotBlueprintable)
+class UVelrathControlTestAbility final : public UVelrathCombatStateTestAbility
+{
+    GENERATED_BODY()
+public:
+    UVelrathControlTestAbility();
+};

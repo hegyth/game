@@ -20,6 +20,7 @@ UE_DEFINE_GAMEPLAY_TAG(State_Combat_Parry, "State.Combat.Parry");
 UE_DEFINE_GAMEPLAY_TAG(State_Combat_Dodge, "State.Combat.Dodge");
 UE_DEFINE_GAMEPLAY_TAG(State_Combat_AbilityCast, "State.Combat.AbilityCast");
 UE_DEFINE_GAMEPLAY_TAG(State_Combat_EchoCast, "State.Combat.EchoCast");
+UE_DEFINE_GAMEPLAY_TAG(State_Control_Flinch, "State.Control.Flinch");
 UE_DEFINE_GAMEPLAY_TAG(State_Control_Stagger, "State.Control.Stagger");
 UE_DEFINE_GAMEPLAY_TAG(State_Control_GuardBreak, "State.Control.GuardBreak");
 UE_DEFINE_GAMEPLAY_TAG(State_Life_Dead, "State.Life.Dead");
@@ -45,6 +46,7 @@ UE_DEFINE_GAMEPLAY_TAG(Effect_Damage, "Effect.Damage");
 UE_DEFINE_GAMEPLAY_TAG(Effect_StaminaCost, "Effect.StaminaCost");
 UE_DEFINE_GAMEPLAY_TAG(Effect_StaminaRegen, "Effect.StaminaRegen");
 UE_DEFINE_GAMEPLAY_TAG(Effect_Slow, "Effect.Slow");
+UE_DEFINE_GAMEPLAY_TAG(Effect_Knockback, "Effect.Knockback");
 UE_DEFINE_GAMEPLAY_TAG(Effect_Stagger, "Effect.Stagger");
 
 UE_DEFINE_GAMEPLAY_TAG(Event_Attack_Hit, "Event.Attack.Hit");

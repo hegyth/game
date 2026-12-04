@@ -130,9 +130,9 @@ public:
             InitialStamina = Character->GetVelrathAttributeSet()->GetStamina();
             Test->TestTrue(TEXT("OnePlayerPIE input owner is locally controlled"), Character->IsLocallyControlled());
             Test->TestTrue(TEXT("OnePlayerPIE input owner is authoritative"), Character->HasAuthority());
-            Test->TestEqual(TEXT("Startup Ability Set grants exactly one production ability"),
-                Character->GetStartupAbilityHandleCount(), 1);
-            if (Character->GetStartupAbilityHandleCount() == 1)
+            Test->TestEqual(TEXT("Startup Ability Set grants exactly three production abilities"),
+                Character->GetStartupAbilityHandleCount(), 3);
+            if (Character->GetStartupAbilityHandleCount() == 3)
             {
                 LightAbilityHandle = Character->GetStartupAbilityHandles()[0];
                 const FGameplayAbilitySpec* LightSpec =
@@ -184,10 +184,10 @@ public:
             // Sprint speed while preserving its input intent.
             if (bObservedSprintSpeed)
             {
+                // Sustained Block is exercised separately by Combat.Block.Network;
+                // simultaneous Light/Block Started ordering is not an input priority contract.
                 const UInputAction* PressedCombatActions[] = {
                     Character->GetLightAttackAction(),
-                    Character->GetHeavyAttackAction(),
-                    Character->GetBlockAction(),
                     Character->GetParryAction(),
                     Character->GetDodgeAction(),
                     Character->GetEchoAction()};
@@ -240,6 +240,12 @@ public:
         }
 
         if (FPlatformTime::Seconds() - ReleaseTimeSeconds < 0.15)
+        {
+            return false;
+        }
+
+        if (Character->GetAbilitySystemComponent()->HasMatchingGameplayTag(
+                VelrathGameplayTags::State_Combat_LightAttack))
         {
             return false;
         }

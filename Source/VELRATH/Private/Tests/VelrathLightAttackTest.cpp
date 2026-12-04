@@ -78,9 +78,9 @@ bool FVelrathLightAttackStartupAndMovementTest::RunTest(const FString& Parameter
         return false;
     }
 
-    TestEqual(TEXT("Startup Ability Set contains one ability"),
-        StartupAsset->GetGrantedAbilities().Num(), 1);
-    if (StartupAsset->GetGrantedAbilities().Num() == 1)
+    TestEqual(TEXT("Startup Ability Set contains three abilities"),
+        StartupAsset->GetGrantedAbilities().Num(), 3);
+    if (StartupAsset->GetGrantedAbilities().Num() == 3)
     {
         TestTrue(TEXT("Startup Ability Set grants production Light Attack"),
             StartupAsset->GetGrantedAbilities()[0] == UVelrathLightAttackAbility::StaticClass());

@@ -1,4 +1,7 @@
 #include "Tests/VelrathTestGameplayAbilities.h"
+#include "Abilities/VelrathBlockAbility.h"
+#include "Abilities/VelrathLightAttackAbility.h"
+#include "Abilities/VelrathHeavyAttackAbility.h"
 
 #include "Abilities/VELRATHGameplayTags.h"
 
@@ -84,6 +87,7 @@ FVelrathCombatTimingDefinition MakeHeavyTiming()
 
 UVelrathTimedLightTestAbility::UVelrathTimedLightTestAbility()
 {
+    AttackShape = GetDefault<UVelrathLightAttackAbility>()->GetAttackShape();
     NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
     ConfigureCombatState(VelrathGameplayTags::State_Combat_LightAttack, true, true);
     ConfigureCombatTiming(MakeLightTiming());
@@ -111,11 +115,13 @@ void UVelrathTimedLightTestAbility::OnCombatTickResolved(
     const uint64 TickIndex,
     uint64 InLocalTick)
 {
+    Super::OnCombatTickResolved(TickIndex, InLocalTick);
     ResolvedTicks.Add(TickIndex);
 }
 
 UVelrathTimedHeavyTestAbility::UVelrathTimedHeavyTestAbility()
 {
+    AttackShape = GetDefault<UVelrathHeavyAttackAbility>()->GetAttackShape();
     NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
     ConfigureCombatState(VelrathGameplayTags::State_Combat_HeavyAttack, false, true);
     ConfigureCombatTiming(MakeHeavyTiming());
@@ -128,4 +134,16 @@ void UVelrathTimedHeavyTestAbility::ActivateAbility(
     const FGameplayEventData* TriggerEventData)
 {
     // Deterministic tests inject exact authoritative tick indices.
+}
+
+UVelrathTimedBlockTestAbility::UVelrathTimedBlockTestAbility()
+{
+    ConfigureCombatState(VelrathGameplayTags::State_Combat_Block, true, true);
+    ConfigureCombatTiming(GetDefault<UVelrathBlockAbility>()->GetCombatTimingDefinition());
+    AttackShape = {0, 0};
+}
+
+UVelrathControlTestAbility::UVelrathControlTestAbility()
+{
+    ConfigureCombatState(VelrathGameplayTags::State_Combat_Block, true, true, true);
 }

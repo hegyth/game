@@ -1,6 +1,9 @@
 #include "Attributes/VelrathAttributeSet.h"
 
 #include "GameplayEffectExtension.h"
+#include "Player/VelrathCharacter.h"
+#include "Combat/VelrathCombatClockSubsystem.h"
+#include "Engine/World.h"
 #include "GameplayEffectTypes.h"
 #include "Net/UnrealNetwork.h"
 
@@ -36,6 +39,24 @@ void UVelrathAttributeSet::PostAttributeChange(
     const float NewValue)
 {
     Super::PostAttributeChange(Attribute, OldValue, NewValue);
+
+    if (auto* Pawn = Cast<AVelrathCharacter>(GetOwningActor()); Pawn && Pawn->HasAuthority())
+    {
+        if (Attribute == GetStaminaAttribute() || Attribute == GetMaxStaminaAttribute())
+        {
+            const double Scaled = static_cast<double>(NewValue) * 10.0;
+            const bool bValid = FMath::IsFinite(Scaled) && Scaled >= 0 && Scaled <= MAX_int32 &&
+                FMath::Abs(Scaled - FMath::RoundToDouble(Scaled)) < 0.0002;
+            bool& Exact = Attribute == GetStaminaAttribute() ? bStaminaExact : bMaxStaminaExact;
+            int32& Units = Attribute == GetStaminaAttribute() ? StaminaUnits : MaxStaminaUnits;
+            Exact = bValid;
+            if (bValid) Units = static_cast<int32>(FMath::RoundToDouble(Scaled));
+            else UE_LOG(LogTemp, Warning, TEXT("Unsupported non-tenth Stamina mutation; resource operations disabled until coherent"));
+            if (Attribute == GetStaminaAttribute() && NewValue < OldValue)
+                if (auto* Clock = Pawn->GetWorld()->GetSubsystem<UVelrathCombatClockSubsystem>())
+                    Clock->NotifyStaminaSpent(Pawn);
+        }
+    }
 
     if (Attribute == GetMaxHealthAttribute() && GetHealth() > NewValue)
     {
@@ -114,4 +135,13 @@ float UVelrathAttributeSet::ClampAttributeValue(const FGameplayAttribute& Attrib
     }
 
     return NewValue;
+}
+
+bool UVelrathAttributeSet::GetExactStamina(int32& CurrentUnits, int32& MaximumUnits) const
+{
+    const auto* Pawn = Cast<AVelrathCharacter>(GetOwningActor());
+    if (!Pawn || !Pawn->HasAuthority() || !bStaminaExact || !bMaxStaminaExact) return false;
+    CurrentUnits = StaminaUnits;
+    MaximumUnits = MaxStaminaUnits;
+    return CurrentUnits >= 0 && CurrentUnits <= MaximumUnits;
 }

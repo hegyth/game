@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GameplayTagContainer.h"
+#include "GameFramework/CharacterMovementReplication.h"
 #include "VelrathCharacter.generated.h"
 
 class UAbilitySystemComponent;
@@ -30,6 +31,17 @@ class VELRATH_API AVelrathCharacter : public ACharacter, public IAbilitySystemIn
 public:
     AVelrathCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
+#if WITH_DEV_AUTOMATION_TESTS
+    virtual void ProcessEvent(UFunction* Function, void* Parameters) override;
+    bool bHoldMovementResponsesForTest = false;
+    bool bSelectReplayCorrectionForTest = false;
+    bool bReleasedReplayCorrectionForTest = false;
+    bool bManualResponseReleaseForTest = false;
+    bool bEndPlayObservedForTest = false;
+    int32 HeldMovementResponsesForTest = 0;
+    void ReleaseMovementResponsesForTest();
+    TArray<FCharacterMoveResponsePackedBits> MovementResponsesForTest;
+#endif
     virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
     virtual bool TeleportTo(const FVector& DestLocation, const FRotator& DestRotation, bool bIsATest = false, bool bNoCheck = false) override;
     uint32 GetCombatTransformRevision() const { return CombatTransformRevision; }

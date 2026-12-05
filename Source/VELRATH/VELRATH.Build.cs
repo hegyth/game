@@ -24,6 +24,8 @@ public class VELRATH : ModuleRules
             PrivateDependencyModuleNames.AddRange(new[]
             {
                 "CQTest",
+                "OnlineSubsystemUtils",
+                "Sockets",
                 "EngineSettings",
                 "LevelEditor",
                 "UnrealEd"

@@ -20,6 +20,7 @@
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "Serialization/BitReader.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogVelrathCharacter, Log, All);
 
@@ -287,6 +288,11 @@ void AVelrathCharacter::Destroyed()
 
 void AVelrathCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    bEndPlayObservedForTest = true;
+    if (bManualResponseReleaseForTest)
+        UE_LOG(LogTemp, Display, TEXT("LifecycleEndPlay Pawn=%s Role=%d Reason=%d Held=%d"), *GetPathName(), int32(GetLocalRole()), int32(EndPlayReason), MovementResponsesForTest.Num());
+#endif
     RetireAbilitySystem();
     Super::EndPlay(EndPlayReason);
 }
@@ -606,3 +612,52 @@ bool AVelrathCharacter::TeleportTo(const FVector& DestLocation, const FRotator& 
     if (bMoved && !bIsATest) ++CombatTransformRevision;
     return bMoved;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void AVelrathCharacter::ProcessEvent(UFunction* Function, void* Parameters)
+{
+    if (bHoldMovementResponsesForTest && Function->GetFName() == FName(TEXT("ClientMoveResponsePacked")))
+    {
+        // Single reflected RPC parameter; retain the received packed payload unchanged.
+        MovementResponsesForTest.Add(*static_cast<FCharacterMoveResponsePackedBits*>(Parameters));
+        ++HeldMovementResponsesForTest;
+        FBitReader Reader(reinterpret_cast<uint8*>(MovementResponsesForTest.Last().DataBits.GetData()), MovementResponsesForTest.Last().DataBits.Num());
+        uint8 Ack = 0;
+        float Timestamp = 0;
+        Reader.SerializeBits(&Ack, 1);
+        Reader << Timestamp;
+        GetVelrathCharacterMovement()->MoveProvenanceForTest.Add(FString::Printf(TEXT("Stage=HeldResponse Ack=%d Timestamp=%.6f"), Ack, Timestamp));
+        return;
+    }
+    Super::ProcessEvent(Function, Parameters);
+}
+
+void AVelrathCharacter::ReleaseMovementResponsesForTest()
+{
+    if (bSelectReplayCorrectionForTest)
+    {
+        // Forward one genuine correction, keeping later ACKs gated until native replay.
+        for (int32 Index = 0; Index < MovementResponsesForTest.Num(); ++Index)
+        {
+            auto& Bits = MovementResponsesForTest[Index];
+            FBitReader Reader(reinterpret_cast<uint8*>(Bits.DataBits.GetData()), Bits.DataBits.Num());
+            uint8 Ack = 0;
+            float Timestamp = 0;
+            Reader.SerializeBits(&Ack, 1);
+            Reader << Timestamp;
+            if (Reader.IsError() || Ack) continue;
+            GetVelrathCharacterMovement()->MoveProvenanceForTest.Add(FString::Printf(TEXT("Stage=ReleaseCorrection Timestamp=%.6f Ended=%s"), Timestamp, *GetVelrathCharacterMovement()->GetLastEndedKnockbackForTest().ToString()));
+            auto Response = Bits;
+            MovementResponsesForTest.RemoveAt(Index);
+            bReleasedReplayCorrectionForTest = true;
+            Super::ProcessEvent(FindFunctionChecked(TEXT("ClientMoveResponsePacked")), &Response);
+            return;
+        }
+        return;
+    }
+    bHoldMovementResponsesForTest = false;
+    auto Responses = MoveTemp(MovementResponsesForTest);
+    UFunction* Function = FindFunctionChecked(TEXT("ClientMoveResponsePacked"));
+    for (auto& Response : Responses) Super::ProcessEvent(Function, &Response);
+}
+#endif

@@ -1,0 +1,28 @@
+﻿ M Source/VELRATH/Private/Player/VelrathCharacterMovementComponent.cpp
+ M Source/VELRATH/Private/Tests/VelrathCrowdControlNetworkTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathCrowdControlTest.cpp
+ M Source/VELRATH/Private/Tests/VelrathHeavyAttackNetworkTest.cpp
+ M Source/VELRATH/Public/Player/VelrathCharacterMovementComponent.h
+ M docs/TASKS.md
+ M docs/combat/CMB017_VERIFICATION.md
+?? cmb017-final-diffcheck.log
+?? cmb017-final-status.log
+?? cmb017-final-suite.log
+?? cmb017-replay-build-final.log
+?? cmb017-replay-build.log
+?? cmb017-replay-focused.log
+?? cmb017-replay-provenance.log
+?? cmb017-stress-build.log
+?? cmb017-stress-diffcheck.log
+?? cmb017-stress-focused-final.log
+?? cmb017-stress-focused.log
+?? cmb017-stress-status.log
+?? cmb017-stress-suite-final.log
+?? cmb017-stress-suite.log
+?? cmb017-terrain-build.log
+?? cmb017-terrain-build2.log
+?? cmb017-terrain-build3.log
+?? cmb017-terrain-build4.log
+?? cmb017-terrain-control.log
+?? cmb017-terrain-focused.log
+?? cmb017-terrain-focused2.log

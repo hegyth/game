@@ -570,6 +570,10 @@ void UVelrathCombatClockSubsystem::CancelLivingControls(AVelrathCharacter* Pawn,
     TArray<FOwnedControl> Removed;
     LivingControls.RemoveAndCopyValue(Pawn, Removed);
     if (auto* Ledger = StaggerLedgers.Find(Pawn)) Ledger->DropReservations(FirstUnusedTick);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (IsValid(Pawn) && Pawn->GetVelrathCharacterMovement()->IsKnockbackActive())
+        Pawn->GetVelrathCharacterMovement()->PhysicalTerminationForTest = Pawn->GetAbilitySystemComponent()->HasMatchingGameplayTag(VelrathGameplayTags::State_Life_Dead) ? TEXT("Death") : TEXT("Retirement");
+#endif
     if (IsValid(Pawn)) Pawn->GetVelrathCharacterMovement()->StopAuthoritativeKnockback();
     if (IsValid(Pawn)) Pawn->GetVelrathCharacterMovement()->SetAuthoritativeSlowMultiplier(1.f);
     if (IsValid(Pawn))

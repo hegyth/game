@@ -15,8 +15,74 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "Subsystems/SubsystemCollection.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "GameFramework/WorldSettings.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackWorldHitch, "VELRATH.Combat.CrowdControl.KnockbackWorldTickHitch",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackWorldHitch::RunTest(const FString&)
+{
+    for (float Hitch : {.1f,.25f,.5f}) for (bool Wall : {false,true})
+    {
+        auto* W=UWorld::CreateWorld(EWorldType::Game,false);
+        GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(W);
+        W->GetWorldSettings()->MaxUndilatedFrameTime=1.f;
+        auto* P=W->SpawnActor<AVelrathCharacter>();
+        auto* Source=W->SpawnActor<AVelrathCharacter>();
+        auto* C=W->SpawnActor<APlayerController>();
+        auto* SC=W->SpawnActor<APlayerController>();
+        auto* Startup=LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup"));
+        P->SetStartupAbilitySet(Startup); Source->SetStartupAbilitySet(Startup);
+        C->Possess(P); SC->Possess(Source);
+        P->SetActorLocation(FVector(300,0,500)); Source->SetActorLocation(FVector(0,0,500));
+        if (Wall)
+        {
+            auto* A=W->SpawnActor<AActor>(); auto* Box=NewObject<UBoxComponent>(A); A->SetRootComponent(Box);
+            Box->SetBoxExtent(FVector(10,500,500)); Box->SetCollisionProfileName(TEXT("BlockAll"));
+            Box->RegisterComponent(); A->SetActorLocation(FVector(423,0,500));
+        }
+        W->InitializeActorsForPlay(FURL()); W->BeginPlay();
+        W->GetWorldSettings()->NotifyBeginPlay();
+        auto* Clock=W->GetSubsystem<UVelrathCombatClockSubsystem>();
+        auto* M=P->GetVelrathCharacterMovement();
+        // No local player/connection exists in this isolated game world.
+        C->UnPossess(); M->bRunPhysicsWithNoController=true;
+        M->GravityScale=0; M->SetMovementMode(MOVE_Falling);
+        TestTrue(TEXT("World-clock admission"),Clock->QueueControlIntent(Source,P,Clock->GetClockEpoch(),Clock->GetCurrentTick()+1,
+            Clock->AllocateActionInstanceId(),VelrathGameplayTags::Effect_Knockback));
+        ++GFrameCounter; W->Tick(LEVELTICK_All,1.f/60.f);
+        TestTrue(TEXT("World tick installs RMS"),M->IsKnockbackActive());
+        const FVector Start=P->GetActorLocation(); const uint64 Before=Clock->GetCurrentTick();
+        auto RMS=StaticCastSharedPtr<FVelrathKnockbackSource>(M->GetRootMotionSource(TEXT("VelrathKnockback")));
+        // TickTaskManager visits each tick function once per engine frame. These isolated
+        // synchronous world frames must advance the frame counter as the engine loop does.
+        ++GFrameCounter; W->Tick(LEVELTICK_All,Hitch);
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("WorldHitch Requested=%.6f Actual=%.6f Wall=%d Ticks=%llu Steps=%u Displacement=%.6f Sources=%d Entry=%d Reason=%s Travel=%.6f"),
+            Hitch,W->GetDeltaSeconds(),Wall,Clock->GetCurrentTick()-Before,Clock->GetLastWorldTickStepCount(),End.X-Start.X,
+            M->CountKnockbackSourcesForTest(),Clock->HasKnockbackControlForTest(P),
+            M->IsKnockbackActive() ? TEXT("Live") : *M->PhysicalTerminationForTest,RMS ? RMS->Travel : 0.));
+        TestTrue(TEXT("Actual single World DeltaTime equals requested hitch"),FMath::IsNearlyEqual(W->GetDeltaSeconds(),Hitch,1.e-6f));
+        TestEqual(TEXT("Clock catches up with configured eight-step limit"),Clock->GetCurrentTick()-Before,uint64(Hitch<.2f ? 6 : 8));
+        TestTrue(TEXT("World movement obeys travel cap"),End.X-Start.X<=150.01 && End.X>=Start.X-.01);
+        TestTrue(TEXT("World collision boundary"),!Wall || End.X<=375.01);
+        TestTrue(TEXT("No vertical launch"),FMath::Abs(End.Z-Start.Z)<.01);
+        TestTrue(TEXT("No duplicate RMS"),M->CountKnockbackSourcesForTest()<=1);
+        for (int32 I=0; I<60; ++I) { ++GFrameCounter; W->Tick(LEVELTICK_All,1.f/60.f); }
+        TestFalse(TEXT("World expiry removes RMS"),M->IsKnockbackActive());
+        TestFalse(TEXT("World expiry removes clock entry"),Clock->HasKnockbackControlForTest(P));
+        const FVector Rest=P->GetActorLocation();
+        ++GFrameCounter; W->Tick(LEVELTICK_All,1.f/60.f);
+        TestTrue(TEXT("No residual forced displacement"),Rest.Equals(P->GetActorLocation(),.01));
+        P->AddMovementInput(FVector::RightVector,1.f,true);
+        ++GFrameCounter; W->Tick(LEVELTICK_All,1.f/60.f);
+        TestTrue(TEXT("Normal movement restored"),P->GetActorLocation().Y>Rest.Y);
+        W->EndPlay(EEndPlayReason::Quit); W->DestroyWorld(false); GEngine->DestroyWorldContext(W);
+    }
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathStaggerDR, "VELRATH.Combat.CrowdControl.StaggerDR",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -518,6 +584,276 @@ bool FVelrathKnockbackPhysical::RunTest(const FString&)
     M->MoveUpdatedComponent(FVector::ZeroVector,P->GetActorQuat(),true,&Penetration);
     TestFalse(TEXT("No penetration"), Penetration.bStartPenetrating);
     Wall->Destroy(); P->Destroy(); C->Destroy();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackHitch, "VELRATH.Combat.CrowdControl.KnockbackPhysicalHitch",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackHitch::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    auto* P=W->SpawnActor<AVelrathCharacter>();
+    auto* C=W->SpawnActor<APlayerController>();
+    P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup")));
+    C->Possess(P);
+    P->SetActorLocation(FVector(0,0,500));
+    auto* M=P->GetVelrathCharacterMovement();
+    M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+    M->GravityScale=0; M->SetMovementMode(MOVE_Falling);
+    TestTrue(TEXT("Start before long physical update"),M->StartAuthoritativeKnockback(FVector::ForwardVector));
+    const FVector Start=P->GetActorLocation();
+    M->PerformKnockbackMovementForTest(.25f);
+    const FVector End=P->GetActorLocation();
+    AddInfo(FString::Printf(TEXT("Single 250ms PerformMovement Start=%s End=%s"),*Start.ToString(),*End.ToString()));
+    TestTrue(TEXT("Long update respects cap"),FVector::Dist2D(Start,End)<=150.01);
+    TestTrue(TEXT("Long update physically moves"),FVector::Dist2D(Start,End)>1.);
+    TestTrue(TEXT("No vertical launch"),FMath::Abs(Start.Z-End.Z)<.01);
+    M->StopAuthoritativeKnockback();
+    M->PerformKnockbackMovementForTest(1.f/60.f);
+    TestTrue(TEXT("No residual displacement after cleanup"),End.Equals(P->GetActorLocation(),.01));
+    M->Velocity=FVector(100,0,0);
+    M->PerformKnockbackMovementForTest(1.f/60.f);
+    TestTrue(TEXT("Ordinary movement recovers"),P->GetActorLocation().X>End.X);
+    P->Destroy(); C->Destroy();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackPermutations, "VELRATH.Combat.CrowdControl.KnockbackPermutations",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackPermutations::RunTest(const FString&)
+{
+    auto* W = FAutomationEditorCommonUtils::CreateNewMap();
+    FSubsystemCollection<UWorldSubsystem> Collection;
+    auto* Clock = NewObject<UVelrathCombatClockSubsystem>(W);
+    Clock->Initialize(Collection); Clock->OnWorldBeginPlay(*W);
+    auto* Source = W->SpawnActor<AVelrathCharacter>();
+    auto* Target = W->SpawnActor<AVelrathCharacter>();
+    Source->SetActorLocation(FVector(0,0,500)); Target->SetActorLocation(FVector(300,0,500));
+    auto* Startup = LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup"));
+    Source->SetStartupAbilitySet(Startup); Target->SetStartupAbilitySet(Startup);
+    auto* A = W->SpawnActor<APlayerController>(); auto* B = W->SpawnActor<APlayerController>();
+    A->Possess(Source); B->Possess(Target);
+    Clock->RegisterCombatActor(Source); Clock->RegisterCombatActor(Target);
+    auto* M = Target->GetVelrathCharacterMovement();
+    auto* OtherSource = W->SpawnActor<AVelrathCharacter>();
+    OtherSource->SetActorLocation(FVector(600,0,500));
+    OtherSource->SetStartupAbilitySet(Startup);
+    auto* OtherController = W->SpawnActor<APlayerController>();
+    OtherController->Possess(OtherSource);
+    Clock->RegisterCombatActor(OtherSource);
+    const uint64 OtherId = Clock->AllocateActionInstanceId();
+    const uint64 Id = Clock->AllocateActionInstanceId();
+
+    auto* Third=W->SpawnActor<AVelrathCharacter>();
+    Third->SetActorLocation(FVector(300,300,500)); Third->SetStartupAbilitySet(Startup);
+    auto* ThirdController=W->SpawnActor<APlayerController>(); ThirdController->Possess(Third);
+    Clock->RegisterCombatActor(Third);
+    AVelrathCharacter* Sources[]={Source,OtherSource,Third};
+    const int32 Orders[][3]={{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+    for (int32 Trial=0; Trial<6; ++Trial)
+    {
+        const uint64 Tick=1+Trial*14;
+        uint64 Actions[]={Clock->AllocateActionInstanceId(),Clock->AllocateActionInstanceId(),Clock->AllocateActionInstanceId()};
+        auto Binding=Clock->OnPreSnapshotSpending().AddLambda([&](uint64 Current) {
+            if (Current!=Tick) return;
+            for (int32 Index : Orders[Trial])
+                TestTrue(TEXT("Permutation request admitted"),Clock->QueueControlIntent(Sources[Index],Target,Clock->GetClockEpoch(),Current,Actions[Index],VelrathGameplayTags::Effect_Knockback));
+        });
+        Clock->DispatchCombatTickForTest(Tick);
+        Clock->OnPreSnapshotSpending().Remove(Binding);
+        auto RMS=StaticCastSharedPtr<FVelrathKnockbackSource>(M->GetRootMotionSource(TEXT("VelrathKnockback")));
+        TestTrue(TEXT("Every permutation selects minimum source key and frozen +X direction"),RMS && RMS->Force.Equals(FVector(750,0,0),.01));
+        TestTrue(TEXT("Duplicate active application rejected"),!M->StartAuthoritativeKnockback(FVector::RightVector));
+        for (uint64 Current=Tick+1; Current<Tick+13; ++Current) Clock->DispatchCombatTickForTest(Current);
+        TestTrue(TEXT("Original source retained until deadline"),M->IsKnockbackActive());
+        Clock->DispatchCombatTickForTest(Tick+13);
+        TestFalse(TEXT("All permutations expire at original deadline"),M->IsKnockbackActive());
+    }
+    Third->Destroy(); ThirdController->Destroy(); OtherSource->Destroy(); OtherController->Destroy();
+    Source->Destroy(); Target->Destroy(); A->Destroy(); B->Destroy(); Clock->Deinitialize();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackCollisionEdges, "VELRATH.Combat.CrowdControl.KnockbackCollisionEdges",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackCollisionEdges::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    auto* P=W->SpawnActor<AVelrathCharacter>();
+    auto* C=W->SpawnActor<APlayerController>();
+    P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup")));
+    C->Possess(P);
+    auto* M=P->GetVelrathCharacterMovement();
+    M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+    M->GravityScale=0; M->SetMovementMode(MOVE_Falling);
+    const double Radius=P->GetCapsuleComponent()->GetScaledCapsuleRadius();
+    for (double Gap : {0.1,75.,150.})
+    {
+        P->SetActorLocation(FVector(0,0,500)); M->Velocity=FVector::ZeroVector;
+        auto* Wall=W->SpawnActor<AActor>();
+        auto* Box=NewObject<UBoxComponent>(Wall); Wall->SetRootComponent(Box);
+        Box->SetBoxExtent(FVector(10,500,500)); Box->SetCollisionProfileName(TEXT("BlockAll"));
+        Box->RegisterComponent(); Wall->SetActorLocation(FVector(Gap+Radius+10,0,500));
+        TestTrue(TEXT("Start edge scenario"),M->StartAuthoritativeKnockback(FVector::ForwardVector));
+        FHitResult StepHit; StepHit.bBlockingHit=true;
+        TestFalse(TEXT("StepUp rejected while Knockback active"),M->StepUp(FVector(0,0,-1),FVector(10,0,0),StepHit));
+        for (int32 Frame=0; Frame<13; ++Frame) M->PerformKnockbackMovementForTest(1.f/60.f);
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("Collision Gap=%.3f End=%s RMSActive=%d"),Gap,*End.ToString(),M->IsKnockbackActive()));
+        TestTrue(TEXT("Does not cross wall or cap"),End.X<=Gap+.01 && End.X<=150.01);
+        TestTrue(TEXT("No vertical launch"),FMath::Abs(End.Z-500.)<.01);
+        TestFalse(TEXT("Collision or cap removes RMS"),M->IsKnockbackActive());
+        M->PerformKnockbackMovementForTest(1.f/60.f);
+        TestTrue(TEXT("No motion after termination"),End.Equals(P->GetActorLocation(),.01));
+        M->StopAuthoritativeKnockback(); Wall->Destroy();
+    }
+    P->Destroy(); C->Destroy(); return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackTerrain, "VELRATH.Combat.CrowdControl.KnockbackTerrain",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackTerrain::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    for (double Pitch : {0., -20., 20.})
+    {
+        auto* Floor=W->SpawnActor<AActor>();
+        auto* Box=NewObject<UBoxComponent>(Floor); Floor->SetRootComponent(Box);
+        Box->SetBoxExtent(FVector(1000,1000,20)); Box->SetCollisionProfileName(TEXT("BlockAll"));
+        Box->RegisterComponent(); Floor->SetActorRotation(FRotator(Pitch,0,0));
+        auto* P=W->SpawnActor<AVelrathCharacter>();
+        auto* C=W->SpawnActor<APlayerController>();
+        P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup")));
+        C->Possess(P);
+        auto* M=P->GetVelrathCharacterMovement();
+        M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+        P->SetActorLocation(FVector(0,0,200)); M->SetMovementMode(MOVE_Falling);
+        for (int32 I=0; I<120; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        TestTrue(TEXT("Terrain fixture settles onto walking floor"),M->IsMovingOnGround());
+        const FVector Start=P->GetActorLocation();
+        TestTrue(TEXT("Terrain source admitted"),M->StartAuthoritativeKnockback(FVector::ForwardVector));
+        for (int32 I=0; I<13; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("Terrain pitch=%.1f Start=%s End=%s RMS=%d"),Pitch,*Start.ToString(),*End.ToString(),M->IsKnockbackActive()));
+        TestTrue(TEXT("Walkable support permits full horizontal Knockback"),FMath::Abs(End.X-Start.X-150.)<.1);
+        TestTrue(TEXT("Terrain stays grounded"),M->IsMovingOnGround());
+        TestTrue(TEXT("Z follows floor geometry without launch"),FMath::Abs((End.Z-Start.Z)-FMath::Tan(FMath::DegreesToRadians(Pitch))*(End.X-Start.X))<.1);
+        TestFalse(TEXT("Cap removes terrain source"),M->IsKnockbackActive());
+        FHitResult Hit; M->MoveUpdatedComponent(FVector::ZeroVector,P->GetActorQuat(),true,&Hit);
+        TestFalse(TEXT("Terrain capsule not penetrating"),Hit.bStartPenetrating);
+        M->Velocity=FVector(100,0,0); M->PerformKnockbackMovementForTest(1.f/60.f);
+        TestTrue(TEXT("Ordinary grounded movement resumes"),P->GetActorLocation().X>End.X);
+        P->Destroy(); C->Destroy(); Floor->Destroy();
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackCorners, "VELRATH.Combat.CrowdControl.KnockbackCorners",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackCorners::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    for (bool Corner : {false,true})
+    {
+        auto* P=W->SpawnActor<AVelrathCharacter>();
+        auto* C=W->SpawnActor<APlayerController>();
+        P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup")));
+        C->Possess(P); P->SetActorLocation(FVector(0,0,500));
+        auto* M=P->GetVelrathCharacterMovement();
+        M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+        M->GravityScale=0; M->SetMovementMode(MOVE_Falling);
+        TArray<AActor*> Walls;
+        auto Wall=[&](FVector Position,FVector Extent) {
+            auto* A=W->SpawnActor<AActor>(); auto* Box=NewObject<UBoxComponent>(A); A->SetRootComponent(Box);
+            Box->SetBoxExtent(Extent); Box->SetCollisionProfileName(TEXT("BlockAll"));
+            Box->RegisterComponent(); A->SetActorLocation(Position); Walls.Add(A);
+        };
+        const double Radius=P->GetCapsuleComponent()->GetScaledCapsuleRadius();
+        Wall(FVector(75+Radius+10,0,500),FVector(10,500,500));
+        if (Corner) Wall(FVector(0,75+Radius+10,500),FVector(500,10,500));
+        else Wall(FVector(125+Radius+10,0,500),FVector(10,500,500));
+        TestTrue(TEXT("Geometry source starts"),M->StartAuthoritativeKnockback(Corner ? FVector(1,1,0) : FVector::ForwardVector));
+        for (int32 I=0; I<13; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("Corner=%d End=%s RMS=%d"),Corner,*End.ToString(),M->CountKnockbackSourcesForTest()));
+        TestTrue(TEXT("First obstacle blocks without crossing"),End.X>1 && End.X<=75.01);
+        TestTrue(TEXT("Corner prevents slide along either wall"),!Corner || (End.Y<=75.01 && FMath::Abs(End.X-End.Y)<.1));
+        TestTrue(TEXT("No Z impulse"),FMath::Abs(End.Z-500.)<.01);
+        TestEqual(TEXT("Blocking collision removes owned RMS"),M->CountKnockbackSourcesForTest(),0);
+        M->PerformKnockbackMovementForTest(.25f);
+        TestTrue(TEXT("No residual movement or retry behind obstacle"),End.Equals(P->GetActorLocation(),.01));
+        FCollisionQueryParams Params; Params.AddIgnoredActor(P);
+        TestFalse(TEXT("Capsule does not penetrate either obstacle"),W->OverlapBlockingTestByChannel(End,P->GetActorQuat(),ECC_Pawn,
+            FCollisionShape::MakeCapsule(Radius,P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()),Params));
+        P->Destroy(); C->Destroy(); for (auto* A : Walls) A->Destroy();
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackBase, "VELRATH.Combat.CrowdControl.KnockbackMovingBase",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackBase::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    for (double BaseStep : {0., 5.})
+    {
+        auto* Floor=W->SpawnActor<AActor>();
+        auto* Box=NewObject<UBoxComponent>(Floor); Floor->SetRootComponent(Box);
+        Box->SetMobility(EComponentMobility::Movable);
+        Box->SetBoxExtent(FVector(1000,1000,20)); Box->SetCollisionProfileName(TEXT("BlockAll")); Box->RegisterComponent();
+        auto* P=W->SpawnActor<AVelrathCharacter>(); auto* C=W->SpawnActor<APlayerController>();
+        P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup"))); C->Possess(P);
+        auto* M=P->GetVelrathCharacterMovement();
+        M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+        P->SetActorLocation(FVector(0,0,200)); M->SetMovementMode(MOVE_Falling);
+        for (int32 I=0; I<120; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        TestTrue(TEXT("Platform acquired as actual movement base"),P->GetMovementBase()==Box);
+        const FVector Start=P->GetActorLocation();
+        TestTrue(TEXT("Platform Knockback admitted"),M->StartAuthoritativeKnockback(FVector::ForwardVector));
+        for (int32 I=0; I<12; ++I)
+        {
+            Floor->AddActorWorldOffset(FVector(BaseStep,0,0));
+            M->PerformKnockbackMovementForTest(1.f/60.f);
+        }
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("BaseStep=%.1f Start=%s End=%s BaseTravel=%.1f OwnTravel=%.3f"),BaseStep,*Start.ToString(),*End.ToString(),12*BaseStep,End.X-Start.X-12*BaseStep));
+        TestTrue(TEXT("150cm cap excludes platform translation"),FMath::Abs(End.X-Start.X-12*BaseStep-150.)<.1);
+        TestTrue(TEXT("Platform retains walking support without vertical launch"),M->IsMovingOnGround() && FMath::Abs(End.Z-Start.Z)<.1);
+        TestEqual(TEXT("Cap removes single source"),M->CountKnockbackSourcesForTest(),0);
+        P->Destroy(); C->Destroy(); Floor->Destroy();
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVelrathKnockbackSeam, "VELRATH.Combat.CrowdControl.KnockbackFloorSlopeSeam",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVelrathKnockbackSeam::RunTest(const FString&)
+{
+    auto* W=FAutomationEditorCommonUtils::CreateNewMap();
+    for (bool Reverse : {false,true})
+    {
+        TArray<AActor*> Floors;
+        auto Surface=[&](FVector Position, double Pitch) {
+            auto* A=W->SpawnActor<AActor>(); auto* Box=NewObject<UBoxComponent>(A); A->SetRootComponent(Box);
+            Box->SetBoxExtent(FVector(500,1000,20)); Box->SetCollisionProfileName(TEXT("BlockAll"));
+            Box->RegisterComponent(); A->SetActorRotation(FRotator(Pitch,0,0)); A->SetActorLocation(Position); Floors.Add(A);
+        };
+        const double Angle=FMath::DegreesToRadians(20.);
+        // Both top faces meet at (0,0,20); the sloped solid extends toward +X.
+        Surface(FVector(-500,0,0),0);
+        Surface(FVector(500*FMath::Cos(Angle)+20*FMath::Sin(Angle),0,20+500*FMath::Sin(Angle)-20*FMath::Cos(Angle)),20);
+        auto* P=W->SpawnActor<AVelrathCharacter>(); auto* C=W->SpawnActor<APlayerController>(); P->SetStartupAbilitySet(LoadObject<UVelrathAbilitySet>(nullptr,TEXT("/Game/Abilities/DA_VelrathSharedStartup.DA_VelrathSharedStartup"))); C->Possess(P);
+        auto* M=P->GetVelrathCharacterMovement(); M->InitializeComponent(); M->SetUpdatedComponent(P->GetCapsuleComponent());
+        P->SetActorLocation(FVector(Reverse?75.:-75.,0,250)); M->SetMovementMode(MOVE_Falling);
+        for (int32 I=0; I<120; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        TestTrue(TEXT("Seam fixture grounded"),M->IsMovingOnGround());
+        const FVector Start=P->GetActorLocation();
+        TestTrue(TEXT("Seam Knockback admitted"),M->StartAuthoritativeKnockback(Reverse?-FVector::ForwardVector:FVector::ForwardVector));
+        for (int32 I=0; I<13; ++I) M->PerformKnockbackMovementForTest(1.f/60.f);
+        const FVector End=P->GetActorLocation();
+        AddInfo(FString::Printf(TEXT("Seam reverse=%d Start=%s End=%s"),Reverse,*Start.ToString(),*End.ToString()));
+        TestTrue(TEXT("Full horizontal travel across seam"),FMath::Abs(FMath::Abs(End.X-Start.X)-150.)<.1);
+        TestTrue(TEXT("Seam follows geometry in Z"),Reverse?End.Z<Start.Z:End.Z>Start.Z);
+        TestTrue(TEXT("Walking recovered across seam"),M->IsMovingOnGround());
+        TestEqual(TEXT("Seam source removed"),M->CountKnockbackSourcesForTest(),0);
+        FCollisionQueryParams Params; Params.AddIgnoredActor(P);
+        TestFalse(TEXT("No seam penetration"),W->OverlapBlockingTestByChannel(End,P->GetActorQuat(),ECC_Pawn,
+            FCollisionShape::MakeCapsule(P->GetCapsuleComponent()->GetScaledCapsuleRadius(),P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()),Params));
+        P->Destroy(); C->Destroy(); for (auto* A : Floors) A->Destroy();
+    }
     return true;
 }
 #endif

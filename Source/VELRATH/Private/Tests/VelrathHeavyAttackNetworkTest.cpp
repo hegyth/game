@@ -29,7 +29,7 @@
 
 namespace
 {
-void SpawnMovementTestFloor(UWorld& World, const FVector& CharacterLocation)
+void SpawnHeavyAttackTestFloor(UWorld& World, const FVector& CharacterLocation)
 {
     FActorSpawnParameters SpawnParameters;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -237,10 +237,10 @@ NETWORK_TEST_CLASS(FVelrathHeavyAttackNetworkTest, "VELRATH.Combat.HeavyAttack.N
             .ThenServer(TEXT("Create attack movement floor"), [this](FVelrathHeavyAttackNetworkState& State)
                 {
                     FloorOrigin = State.TargetCharacter->GetActorLocation();
-                    SpawnMovementTestFloor(*State.World, FloorOrigin);
+                    SpawnHeavyAttackTestFloor(*State.World, FloorOrigin);
                 })
             .ThenClients(TEXT("Create client attack movement floors"), [this](FVelrathHeavyAttackNetworkState& State)
-                { SpawnMovementTestFloor(*State.World, FloorOrigin); })
+                { SpawnHeavyAttackTestFloor(*State.World, FloorOrigin); })
             .UntilClients(TEXT("Resolve startup ability on owner and pawn on remote"),
                 [this](FVelrathHeavyAttackNetworkState& State)
                 {
